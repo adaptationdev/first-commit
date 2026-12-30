@@ -4,7 +4,7 @@ Last updated: 2026-12-29. Keep this file current: it is how the next session pic
 
 ## Goal
 
-A small, visual browser game to show on X (Twitter). It must be understood in 5 seconds of silent video and tried with one click. The story hook is reaching your first commit. The owner deploys it himself on GitHub Pages.
+A small, visual browser game to show on X (Twitter). It must be understood in 5 seconds of silent video and tried with one click. The story hook is reaching your first commit. GitHub Pages publishes every push to `main`.
 
 ## Current state
 
@@ -20,14 +20,14 @@ Playable from start to finish. All 13 tests pass.
 | Shared links open the profile directly, with one tip | Done |
 | Anime look: cel shading, ink outlines, chibi hero, tide with a face | Done |
 | Synthwave music and effects | Done, not yet reviewed by ear |
+| Published at https://adaptationdev.github.io/first-commit/ (repo `adaptationdev/first-commit`) | Done, live API checked there on 2026-12-29 |
 | Share card, boss | Not started |
 
 ## Not verified yet
 
-1. **The deployed page.** The live API works from `localhost` in a real browser, CORS included, and its data matches the bundled copy (2026-12-29). GitHub Pages itself is still to be tried.
-2. **How the music sounds.** Only signal and clipping were measured. The owner has to listen to it.
-3. **Speed on a real phone.** The game lowers its look in steps when most frames take longer than 20 ms. That was never tried on a real phone. 
-4. **Feel of the controls.** Jump, speed, lane changes and tide pressure still need the owner's opinion.
+1. **How the music sounds.** Only signal and clipping were measured. The owner has to listen to it.
+2. **Speed on a real phone.** The game lowers its look in steps when most frames take longer than 20 ms. That was never tried on a real phone. 
+3. **Feel of the controls.** Jump, speed, lane changes and tide pressure still need the owner's opinion.
 
 ## Decisions and why
 
@@ -44,7 +44,7 @@ Playable from start to finish. All 13 tests pass.
 - **The owner likes the side view as it is.** Third person was added next to it, not in its place.
 - **No clip mode.** It was built and removed on 2026-12-29: the owner will make the video for X with Remotion.
 - **One HTML file without a build step**, so it can be uploaded to GitHub Pages directly.
-- **Bundled history** for `moiseshernandez26` (`SAVED` in `index.html`), a snapshot from 2026-12-29. It is used only when the API can't be reached. It can be deleted once the deployed page is confirmed to work.
+- **Bundled history** for `moiseshernandez26` (`SAVED` in `index.html`), a snapshot from 2026-12-29. It is used only when the API can't be reached. The deployed page works with the live API, so it can be deleted when the owner agrees (the tests use it).
 
 ## Next steps
 
