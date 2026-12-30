@@ -5,7 +5,7 @@
 Run your GitHub history backwards, from today to your first commit, while a dark tide chases you.
 
 - **Your data is the level.** Busy days are ground, empty days are gaps, short breaks are flights.
-- **Long silences fight back.** Two weeks or more without commits is a mini boss. Beat it to fly to your next contribution.
+- **Long silences fight back.** The longest breaks are a mini boss. Beat it to fly to your next contribution.
 - **Two views that swap every quarter.** A side-scroller, and a third-person run over your real contribution matrix: 7 lanes, one per weekday.
 - **English by default, Spanish in the settings**, with volume control, a playable tutorial, and an autoplay bot.
 - **No backend, login or API key.** Music and effects are synthesised in the browser.

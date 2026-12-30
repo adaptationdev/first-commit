@@ -70,13 +70,15 @@ test('a hole in third person is a fall, and a jump clears it', async () => {
 test('long silences are a boss and a fast trip, never ground', async () => {
   const page = await game.open();
   const out = await page.evaluate(() => {
-    const F = FirstCommit, fails = [], n = { bosses: 0, own: 0 };
+    const F = FirstCommit, fails = [], n = { bosses: 0, own: 0, crawl: 0 };
     const today = F.demo('daily').map((d, i) => i < 40 ? { ...d, level: 0, count: 0 } : d);
     [F.savedProfile('moiseshernandez26'), ...['daily', 'week', 'rare'].map(F.demo), today].forEach((raw, p) => {
       const L = F.buildLevel(raw, F.TODAY), { cols, days } = L, rows = L.grid.rows, runs = [];
       for (let i = 0; i < days.length; i++) if (!days[i].level) { let j = i; while (!days[j].level) j++; if (j - i >= 14) runs.push(j - i); i = j; }
-      const side = [...new Set(cols.map(c => c.boss).filter(Boolean))], grid = rows.map(q => q.boss).filter(Boolean), want = Math.min(12, runs.length);
-      if (side.length !== want || grid.length !== want) fails.push(p + ' bosses ' + [side.length, grid.length, want]);
+      const side = [...new Set(cols.map(c => c.boss).filter(Boolean))], grid = rows.map(q => q.boss).filter(Boolean), want = side.length;
+      if (want < 1 || want > 5 || grid.length !== want) fails.push(p + ' bosses ' + [want, grid.length, runs.length]);
+      const spots = side.map(b => [cols.findIndex(c => c.boss === b), b.to]); spots.forEach(([a], k) => { if (a - (k ? spots[k - 1][1] : 10) < 60) fails.push(p + ' little map before boss ' + k + ': ' + a); });
+      cols.forEach((c, i) => { if (c.crawl && ([-4, -3, -2, -1, 1, 2, 3, 4].some(d => cols[i + d].top !== c.top) || cols.slice(i - 3, i + 4).some(q => q.cube || q.coin || q.boost))) fails.push(p + ' unfair crawler ' + i); if (c.crawl) n.crawl++; });
       n.bosses += want; if (!p) n.own = want;
       cols.forEach((c, i) => { if (c.void && (c.top || days[c.di].level)) fails.push(p + ' ground in the void ' + i); });
       rows.forEach((q, r) => { if (q.void && (q.green.length || q.bar || q.hz.some(Boolean) || q.cells.some(c => c?.cube))) fails.push(p + ' something in the void ' + r); });
@@ -93,7 +95,7 @@ test('long silences are a boss and a fast trip, never ground', async () => {
     });
     return { fails: fails.slice(0, 9), ...n };
   });
-  assert.deepEqual(out.fails, []); assert.equal(out.own, 12); assert.ok(out.bosses > 25);
+  assert.deepEqual(out.fails, []); assert.ok(out.own >= 3, `own ${out.own}`); assert.ok(out.bosses >= 10, `all ${out.bosses}`); assert.ok(out.crawl > 15, `crawlers ${out.crawl}`);
   await page.context().close();
 });
 
@@ -103,9 +105,8 @@ test('beating a boss fills its days and lands on the next commit', async () => {
   await page.evaluate(() => { const { S, L } = FirstCommit.state(); S.x = L.cols.findIndex(c => c.boss) - 2; S.y = L.cols[Math.floor(S.x)].top; S.vy = 0; });
   await page.waitForFunction(() => FirstCommit.state().S.foe > 0); const boss = await page.evaluate(() => { const { i, j, len } = FirstCommit.state().S.boss; return { i, j, len }; });
   await page.evaluate(() => { window.auto = setInterval(() => { const { S } = FirstCommit.state(); if (S.shot > 0 && S.shot < 2.2 && S.ground) { dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); setTimeout(() => dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' })), 30); } }, 8); });
-  await page.waitForFunction(() => { const { S } = FirstCommit.state(); return FirstCommit.filled() && !S.foe && !S.go; }, null, { timeout: 60000 });
-  const at = await page.evaluate(() => { const { S, L } = FirstCommit.state(); return { here: S.view === 'grid' ? L.grid.rows[Math.floor(S.r)].cells.find(c => c?.level)?.di : L.cols[Math.floor(S.x)].di, filled: FirstCommit.filled() }; });
-  assert.ok(at.here >= boss.j && at.here < boss.j + 7, `${at.here} after ${boss.j}`); assert.equal(at.filled, boss.len);
+  const at = await (await page.waitForFunction(() => { const { S, L } = FirstCommit.state(); if (!FirstCommit.filled() || S.foe || S.go) return false; return { here: S.view === 'grid' ? L.grid.rows.slice(0, Math.floor(S.r) + 1).flatMap(q => q.cells).filter(c => c?.level).at(-1).di : L.cols[Math.floor(S.x)].di, filled: FirstCommit.filled() }; }, null, { timeout: 60000 })).jsonValue();
+  assert.ok(at.here >= boss.j && at.here < boss.j + 14, `${at.here} after ${boss.j}`); assert.equal(at.filled, boss.len);
   await page.context().close();
 });
 

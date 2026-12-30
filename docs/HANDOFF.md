@@ -14,6 +14,7 @@ Playable from start to finish. All 15 tests pass.
 |---|---|
 | Side view and third person, swapping every quarter | Done |
 | The Silence, a mini boss for long blank runs, and the trip | Done, difficulty not yet judged by the owner |
+| New models for the bugs and the boss | Done (2026-12-29), not yet seen by the owner |
 | Tutorial (9 steps) and one-time hints | Done |
 | English by default, Spanish, settings (language and volume) | Done |
 | Pause menu with exit (Esc) | Done |
@@ -40,7 +41,7 @@ Playable from start to finish. All 15 tests pass.
 - **Shared links skip the tutorial**, so a visitor from X sees the profile in one click.
 - **Backwards in time**, because plain runners based on the contribution graph already exist (Commit Dash, git.gp). The first commit is the ending.
 - **Commits are always safe** in third person, so the real data is the good path and blank days are the danger.
-- **No map on long silences**, at the owner's request (2026-12-29). Hologram ground was removed. His profile has 33 active days in 2942 and 13 runs of 14 or more empty days, so blank ground was over half the course. Now 12 of them are a boss and a trip. The cap keeps quiet profiles from being only fights. A clean run of his profile takes about 2 minutes, over half of it in fights.
+- **No map on long silences**, at the owner's request (2026-12-29). Hologram ground was removed. His profile has 33 active days in 2942 and 13 runs of 14 or more empty days, so blank ground was over half the course. The first version had 12 bosses in his profile, and he found them too many. Now there are at most 5, spaced by map, and days with commits are longer. A clean run of his profile takes about 2.5 minutes in the side view, 20% of it in fights.
 - **The view can't be chosen** and swaps every quarter, at the owner's request. A quarter lasts about 15 s in the side view and 4 s in third person when there are no fights.
 - **The owner likes the side view as it is.** Third person was added next to it, not in its place.
 - **No clip mode.** It was built and removed on 2026-12-29: the owner will make the video for X with Remotion.

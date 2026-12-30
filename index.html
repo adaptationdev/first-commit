@@ -115,7 +115,8 @@ const THREE = await import('three');
 const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 
-const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12, SILENCE = 14, MAX_BOSSES = 12;
+const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12, SILENCE = 14, MAX_BOSSES = 5, BOSS_FROM = 70, BOSS_EVERY = 110;
+const flightLen = len => len <= SILENCE ? len : Math.min(MAX_FLIGHT, Math.round(12 + len / 9));
 
 const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
 
@@ -125,20 +126,32 @@ function buildLevel(raw, today) {
   while (last >= 0 && !days[last].level) last--;
   days = days.slice(0, last + 1);
   if (!days.length) return null;
-  const n = days.length, density = days.filter(d => d.level).length / n, sparse = density < 0.3, wide = density < 0.1;
+  const n = days.length, density = days.filter(d => d.level).length / n, sparse = density < 0.3;
   const best = {};
   days.forEach((d, i) => { const y = d.date.slice(0, 4); if (!(y in best) || d.count > days[best[y]].count) best[y] = i; });
   const bestSet = new Set(Object.values(best).filter(i => days[i].level));
 
-  const runs = [];
-  for (let i = 0; i < n; i++) if (!days[i].level) { let j = i; while (!days[j].level) j++; if (j - i >= SILENCE) runs.push({ i, j, len: j - i }); i = j; }
-  const bosses = new Map(runs.sort((a, b) => b.len - a.len || a.i - b.i).slice(0, MAX_BOSSES).map(b => [b.i, b]));
+  const active = days.filter(d => d.level).length, stretch = sparse ? Math.max(2, Math.min(14, Math.ceil(450 / active))) : 1;
+  const repsOf = i => sparse ? stretch + Math.min(4, days[i].count >> 2) : 1, runs = [];
+  let at = 0;
+  for (let i = 0; i < n;) {
+    if (days[i].level) { at += repsOf(i++); continue; }
+    let j = i; while (!days[j].level) j++;
+    const len = j - i, from = at; at += len <= MAX_GAP ? len : flightLen(len);
+    if (len >= SILENCE) runs.push({ i, j, len, from, end: at });
+    i = j;
+  }
+  runs.sort((a, b) => b.len - a.len || a.i - b.i);
+  const picked = [];
+  for (const q of runs) if (picked.length < MAX_BOSSES && q.from >= BOSS_FROM && picked.every(p => q.from - p.end >= BOSS_EVERY || p.from - q.end >= BOSS_EVERY)) picked.push(q);
+  if (!picked.length && runs.length) picked.push(runs[0]);
+  const bosses = new Map(picked.map(({ i, j, len }) => [i, { i, j, len }]));
 
   let items = [];
   for (let i = 0; i < n;) {
     if (days[i].level) {
-      const reps = sparse ? (wide ? 4 : 2) + Math.min(wide ? 5 : 1, days[i].count >> 1) : 1;
-      for (let r = 0; r < reps; r++) items.push({ i, span: r ? 0 : 1, lv: days[i].level, kind: 'day', r, mid: r === Math.min(2, reps - 1), cube: false });
+      const reps = repsOf(i);
+      for (let r = 0; r < reps; r++) items.push({ i, span: r ? 0 : 1, lv: reps < 5 ? days[i].level : Math.max(1, Math.min(4, days[i].level + [0, 1, -1, -2][hash(i, Math.floor(r / 5)) % 4])), kind: 'day', r, mid: r === Math.min(2, reps - 1), cube: false });
       i++; continue;
     }
     let j = i; while (j < n && !days[j].level) j++;
@@ -171,7 +184,7 @@ function buildLevel(raw, today) {
       let e = j; while (e < items.length && items[e].kind === 'void') cols.push(make(items[e++], { void: true, floor: h }));
       boss.to = cols.length; j = e;
     } else if (isFly) {
-      const len = Math.max(4, Math.min(j - i, MAX_FLIGHT)), ratio = (j - i) / len;
+      const len = Math.max(4, flightLen(j - i)), ratio = (j - i) / len;
       for (let k = 0; k < len; k++) {
         const a = Math.min(j - 1, i + Math.floor(k * ratio)), b = Math.min(j, Math.max(a + 1, i + Math.floor((k + 1) * ratio))), part = items.slice(a, b);
         const lit = part.find(q => q.lv), coin = part.some(q => bestSet.has(q.i));
@@ -191,7 +204,7 @@ function buildLevel(raw, today) {
       for (let a = 0; a < part.length;) {
         if (part[a].gap) { a++; continue; }
         let b = a;
-        while (b < part.length && !part[b].gap && (b - a < 7)) b++;
+        while (b < part.length && !part[b].gap && b - a < (stretch > 4 ? 10 : 7)) b++;
         let rest = b; while (rest < part.length && !part[rest].gap) rest++;
         if (rest - b < 4) b = rest;
         const seg = part.slice(a, b), afterGap = a > 0 && part[a - 1].gap;
@@ -219,6 +232,7 @@ function buildLevel(raw, today) {
     for (let k = i; k < j; k++) cols[k].floor = from + (to - from) * Math.min(1, (k - i + 1) / (j - i - 1));
     i = j;
   }
+  if (stretch > 1) furnish(cols);
   placeItems(cols);
   const finish = cols.length;
   runway(n - 1, 40);
@@ -280,6 +294,18 @@ function buildGrid(days, bestSet, bosses) {
 
 const FLOAT = 1.5, REACH = 1.7, FLY_FLOAT = 2.9, FLY_REACH = 1.3;
 const grabs = (c, y) => Math.abs(y + 0.5 - c.itemY) < (c.fly ? FLY_REACH : REACH);
+function furnish(cols) {
+  for (let i = 10; i < cols.length;) {
+    if (!cols[i].top || cols[i].arena) { i++; continue; }
+    let j = i; while (j < cols.length && cols[j].top === cols[i].top && !cols[j].arena) j++;
+    for (let k = i; j - k >= 7; k += 10) {
+      const room = Math.min(10, j - k), mid = k + (room >> 1), clear = d => cols.slice(mid - d, mid + d + 1).every(c => !c.coin && !c.boost);
+      if (room === 10 && hash(k, 7) % 5 < 3 && clear(4)) cols[mid].crawl = true;
+      else if (clear(1)) for (const d of [-1, 0, 1]) cols[mid + d].cube = true;
+    }
+    i = j;
+  }
+}
 function placeItems(cols) {
   let ground = 2;
   cols.forEach((c, i) => {
@@ -372,6 +398,7 @@ function step(L, s, press, hold) {
     if (top && s.vy <= 0 && s.y <= top && s.y > top - 0.9) { s.y = top; s.vy = 0; s.ground = true; }
     if (s.y < -2.5) s.dead = 'fall';
   }
+  if (c.crawl && Math.abs(s.x % 1 - 0.5) < 0.45 && s.y < c.top + 0.85) hit();
   s.lead = Math.min(MAX_LEAD, s.lead + 0.12 * DT);
   if (s.lead <= 0) s.dead = s.dead || 'tide';
   if (s.x >= L.finish + 4) s.won = true;
@@ -688,7 +715,7 @@ class Swarm {
     this.max = max; this.n = 0; this.parts = [...sets.values()].map(q => { const o = new THREE.InstancedMesh(mergeGeometries(q.geos), q.m, max); o.castShadow = q.cast; o.frustumCulled = false; scene.add(o); return o; });
     for (const o of this.parts) o.instanceMatrix = this.parts[0].instanceMatrix;
   }
-  put(x, y, z, turn = 0) { if (this.n < this.max) this.parts[0].setMatrixAt(this.n++, M.makeRotationY(turn).setPosition(x, y, z)); }
+  put(x, y, z, turn = 0, size = 1, tall = 1) { if (this.n < this.max) this.parts[0].setMatrixAt(this.n++, M.makeRotationY(turn).scale(Z.set(size, size * tall, size)).setPosition(x, y, z)); }
   flush() { for (const o of this.parts) { o.count = this.n; o.visible = this.n > 0; } send(this.parts[0].instanceMatrix, this.n * 16); this.n = 0; }
 }
 class Pool {
@@ -702,19 +729,31 @@ const bits = new Batch(new THREE.BoxGeometry(1, 1, 1), 300, glow(0xffffff), '0.0
 const tide = new Batch(round(1, 1, 1, 0.1, 1), 700, mat(0xffffff), '0.05');
 
 const puffs = new Batch(new THREE.IcosahedronGeometry(0.5, 2), 90, mat(0xffffff, { emissive: 0x554477 }), null);
-const oval = (color, sx, sy, sz, x, y, z) => { const o = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), glow(color)); o.scale.set(sx, sy, sz); o.position.set(x, y, z); return o; };
-const bugs = new Swarm(60, (() => {
-  const o = new THREE.Group(), body = mat(0xff4f79, { emissive: 0x4a0820 }), dark = mat(0x5b2a86);
-  o.add(mesh(new THREE.SphereGeometry(0.62, 24, 18), body, 0, -0.1, 0), mesh(new THREE.TorusGeometry(0.5, 0.09, 8, 24), dark, 0, -0.42, 0));
-  o.children[0].scale.set(1, 1.25, 0.95); o.children[1].rotation.x = Math.PI / 2;
+const oval = (color, sx, sy, sz, x, y, z) => { const big = Math.max(sx, sy, sz), o = new THREE.Mesh(new THREE.SphereGeometry(1, ...(big < 0.1 ? [8, 6] : big < 0.3 ? [14, 8] : [18, 10])), glow(color)); o.scale.set(sx, sy, sz); o.position.set(x, y, z); return o; };
+const makeBug = fly => {
+  const o = new THREE.Group(), shell = mat(fly ? 0xc44be8 : 0xff4a5c, { emissive: fly ? 0x3a0a50 : 0x500a14 }), dark = mat(0x44247a, { emissive: 0x160830 }), ivory = mat(0xfff0cf, { emissive: 0x4a3a20 });
+  const back = mesh(new THREE.SphereGeometry(0.6, 16, 11), shell, 0, 0.1, -0.2); back.scale.set(1.06, 0.98, 0.95);
+  const skull = mesh(new THREE.SphereGeometry(0.45, 14, 9), dark, 0, -0.1, 0.24); skull.scale.set(1.08, 0.88, 0.8);
+  const crest = mesh(new THREE.ConeGeometry(0.13, 0.5, 8), ivory, 0, 0.46, 0.36); crest.rotation.x = 0.5; o.add(back, skull, crest);
   for (const d of [-1, 1]) {
-    o.add(oval(0xffffff, 0.2, 0.26, 0.1, d * 0.24, 0.12, 0.52), oval(0x231942, 0.09, 0.13, 0.06, d * 0.2 - 0.05, 0.08, 0.6));
-    const brow = mesh(round(0.36, 0.1, 0.1, 0.03), mat(0x231942), d * 0.25, 0.4, 0.55, false); brow.rotation.z = d * 0.5; o.add(brow);
-    const horn = mesh(new THREE.ConeGeometry(0.13, 0.42, 10), dark, d * 0.34, 0.78, 0); horn.rotation.z = -d * 0.45; o.add(horn);
+    o.add(oval(0xffffff, 0.2, 0.23, 0.1, d * 0.21, -0.03, 0.55), oval(0xffc21a, 0.12, 0.17, 0.06, d * 0.18, -0.05, 0.62), oval(0x231942, 0.05, 0.13, 0.04, d * 0.17, -0.05, 0.67), oval(0xffffff, 0.035, 0.045, 0.03, d * 0.17 + 0.05, 0.04, 0.69));
+    o.add(oval(fly ? 0x7a1fa0 : 0xa3142c, 0.13, 0.15, 0.05, d * 0.42, 0.42, 0.13), oval(fly ? 0x7a1fa0 : 0xa3142c, 0.09, 0.1, 0.05, d * 0.2, 0.62, 0.05));
+    const lid = mesh(round(0.4, 0.15, 0.2, 0.05, 1), shell, d * 0.23, 0.18, 0.56); lid.rotation.z = d * 0.48; o.add(lid);
+    const jaw = mesh(new THREE.ConeGeometry(0.085, 0.36, 8), ivory, d * 0.2, -0.45, 0.5); jaw.rotation.z = Math.PI - d * 0.5; o.add(jaw);
+    const stalk = mesh(new THREE.CylinderGeometry(0.028, 0.04, 0.46, 6), dark, d * 0.36, 0.72, 0.2, false); stalk.rotation.z = -d * 0.6; o.add(stalk, oval(0xffd23f, 0.085, 0.085, 0.085, d * 0.5, 0.93, 0.2));
+    if (fly) { const foot = mesh(round(0.11, 0.3, 0.11, 0.04, 1), dark, d * 0.24, -0.6, -0.1); foot.rotation.z = d * 0.25; o.add(foot); }
+    else for (let k = 0; k < 3; k++) { const foot = mesh(round(0.13, 0.4, 0.13, 0.05, 1), dark, d * (0.6 + (k === 1) * 0.06), -0.42, -0.42 + k * 0.32); foot.rotation.z = d * 0.55; o.add(foot); }
   }
-  const fang = mesh(new THREE.ConeGeometry(0.08, 0.18, 8), glow(0xffffff), 0.05, -0.27, 0.57); fang.rotation.z = Math.PI; o.add(fang);
+  if (fly) { const sting = mesh(new THREE.ConeGeometry(0.13, 0.42, 8), ivory, 0, -0.55, -0.35); sting.rotation.x = Math.PI + 0.35; o.add(sting); }
+  return o;
+};
+const crawlers = new Swarm(40, makeBug(false)), flyers = new Swarm(40, makeBug(true)), wings = new Swarm(40, (() => {
+  const o = new THREE.Group();
+  for (const d of [-1, 1]) for (const [w, h, x, y, a] of [[0.52, 0.23, 0.86, 0.46, 0.45], [0.36, 0.16, 0.78, 0.08, -0.2]]) for (const [grow, color, z] of [[0.05, 0x231942, -0.34], [0, 0xd9f7ff, -0.31]]) { const q = oval(color, w + grow, h + grow, 0.03, d * x, y, z); q.rotation.z = d * a; o.add(q); }
   return o;
 })());
+const flyer = (x, y, z, turn, size = 1) => { flyers.put(x, y, z, turn, size); wings.put(x, y, z, turn, size, 0.55 + 0.6 * Math.abs(Math.sin(clock * 26 + x))); };
+const crawler = (x, y, z, turn, size = 1) => { const q = Math.sin(clock * 14 + x * 2); crawlers.put(x, y + 0.6 * size, z, turn + q * 0.1, size, 1 + q * 0.05); };
 const starShape = new THREE.Shape();
 for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 + Math.PI / 2, r = k % 2 ? 0.24 : 0.5; starShape[k ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
 const coins = new Pool(6, () => mesh(new THREE.ExtrudeGeometry(starShape, { depth: 0.16, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 1 }), mat(0xffd23f, { emissive: 0x7a4a00 })));
@@ -759,27 +798,61 @@ for (const d of [-1, 1]) {
 }
 for (let k = 0; k < 6; k++) { const o = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 4), glow(0xffffff)); o.position.set(-1.05 + k * 0.42, -1.35 + (k % 2) * 0.16, 0.1); o.rotation.z = k % 2 ? 0 : Math.PI; face.add(o); }
 scene.add(face);
-const foe = new THREE.Group();
+const foe = new THREE.Group(), foeJaw = new THREE.Group(), foeHands = [], foeTail = [], foeEyes = [], foeCells = [];
 {
-  const body = mat(0xb9add9, { emissive: 0x2a1c55 }), dark = mat(0x3b2a78, { emissive: 0x120a30 });
-  foe.add(mesh(round(2.5, 2.5, 1.5, 0.3, 3), body));
+  const night = mat(0x2b1a5c, { emissive: 0x0e0628 }), stone = mat(0x8f7fd0, { emissive: 0x1c1048 }), ivory = mat(0xfff0cf, { emissive: 0x4a3a20 });
+  foe.add(mesh(round(2.5, 2.4, 1.3, 0.22, 1), night, 0, 0.1, -0.12));
+  for (let b = 0; b < 5; b++) for (let a = 0; a < 6; a++) if (b === 0 || b === 4 || a === 0 || a === 5) foeCells.push([(a - 2.5) * 0.45, 1.06 - b * 0.45, 0.52 + (hash(a, b) % 3) * 0.05]);
+  for (const d of [-1, 1]) for (let b = 0; b < 4; b++) for (let c = 0; c < 2; c++) foeCells.push([d * 1.3, 0.9 - b * 0.45, 0.1 - c * 0.45]);
+  for (let a = 0; a < 5; a++) for (let c = 0; c < 2; c++) foeCells.push([(a - 2) * 0.45, 1.34, 0.12 - c * 0.45]);
   for (const d of [-1, 1]) {
-    const horn = mesh(new THREE.ConeGeometry(0.34, 1.05, 12), dark, d * 0.85, 1.55, 0); horn.rotation.z = -d * 0.4; foe.add(horn);
-    foe.add(oval(0xff4f79, 0.42, 0.47, 0.1, d * 0.56, 0.25, 0.74), oval(0xffffff, 0.35, 0.4, 0.12, d * 0.56, 0.25, 0.77), oval(0x231942, 0.13, 0.19, 0.08, d * 0.46, 0.18, 0.88));
-    const brow = mesh(round(0.95, 0.24, 0.2, 0.06), mat(0x231942), d * 0.56, 0.72, 0.84, false); brow.rotation.z = d * 0.42; foe.add(brow);
+    let x = d * 0.95, y = 1.35, a = -d * 0.95;
+    for (let k = 0; k < 5; k++) { const len = 0.46 - k * 0.03, seg = mesh(new THREE.CylinderGeometry(0.27 - (k + 1) * 0.052, 0.27 - k * 0.052, len, 8), k % 2 ? ivory : stone, x - Math.sin(a) * len / 2, y + Math.cos(a) * len / 2, -0.1); seg.rotation.z = a; foe.add(seg); x -= Math.sin(a) * len * 0.92; y += Math.cos(a) * len * 0.92; a += d * 0.42; }
+    const eye = new THREE.Group(); eye.position.set(d * 0.44, 0.2, 0.56);
+    eye.add(oval(0xff2f6d, 0.4, 0.36, 0.08, 0, 0, 0), oval(0xffd9e4, 0.31, 0.27, 0.09, 0, 0, 0.03), oval(0xff4f79, 0.16, 0.2, 0.06, -d * 0.07, -0.02, 0.1), oval(0x231942, 0.07, 0.16, 0.05, -d * 0.07, -0.02, 0.14), oval(0xffffff, 0.05, 0.055, 0.03, -d * 0.07 + 0.07, 0.07, 0.18));
+    const brow = mesh(round(0.98, 0.3, 0.34, 0.08, 1), stone, d * 0.46, 0.56, 0.72); brow.rotation.z = d * 0.44; foe.add(eye, brow); foeEyes.push(eye);
+    const hand = new THREE.Group(); hand.add(mesh(round(0.72, 0.62, 0.6, 0.14, 1), stone));
+    for (let k = 0; k < 3; k++) hand.add(mesh(round(0.21, 0.34, 0.34, 0.07, 1), night, (k - 1) * 0.24, -0.3, 0.24));
+    hand.add(mesh(round(0.2, 0.36, 0.24, 0.07, 1), night, -d * 0.42, -0.06, 0.2), mesh(round(0.8, 0.2, 0.68, 0.07, 1), ivory, 0, 0.36, 0)); foeHands.push(hand); foe.add(hand);
   }
-  foe.add(oval(0x231942, 0.62, 0.24, 0.08, 0, -0.62, 0.74));
-  for (let k = 0; k < 4; k++) { const o = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 4), glow(0xffffff)); o.position.set(-0.36 + k * 0.24, -0.52, 0.82); o.rotation.z = Math.PI; foe.add(o); }
+  foe.add(oval(0x120828, 0.82, 0.4, 0.06, 0, -0.5, 0.5));
+  foeJaw.add(mesh(round(1.75, 0.42, 0.7, 0.1, 1), stone, 0, -0.1, 0.5));
+  for (let k = 0; k < 5; k++) { const up = mesh(new THREE.ConeGeometry(0.13, 0.3 + (k % 4 === 0) * 0.14, 6), ivory, (k - 2) * 0.34, 0.24, 0.66), low = mesh(new THREE.ConeGeometry(0.1, 0.24, 6), ivory, (k - 2) * 0.3, -0.26, 0.6); low.rotation.z = Math.PI; foeJaw.add(up); foe.add(low); }
+  foe.add(foeJaw);
+  for (let k = 0; k < 3; k++) { const o = mesh(round(1.25 - k * 0.36, 0.4 - k * 0.05, 0.8 - k * 0.2, 0.1, 1), k % 2 ? stone : night); foeTail.push(o); foe.add(o); }
 }
+const foeToon = mat(0xffffff, { vertexColors: true, emissive: 0x1a0d40 }), foeFlat = new THREE.MeshBasicMaterial({ vertexColors: true });
+function bake(group, keep = []) {
+  const sets = new Map(), base = new THREE.Matrix4(); group.updateMatrixWorld(true); base.copy(group.matrixWorld).invert();
+  const gone = group.children.filter(o => !keep.includes(o));
+  for (const top of gone) top.traverse(o => {
+    if (!o.isMesh) return; const m = o.material, key = m === inkThin ? inkThin : m.isMeshToonMaterial ? foeToon : foeFlat;
+    const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(M.multiplyMatrices(base, o.matrixWorld));
+    if (key !== inkThin) { const n = geo.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) m.color.toArray(c, i * 3); geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+    if (!sets.has(key)) sets.set(key, []); sets.get(key).push(geo);
+  });
+  group.remove(...gone); for (const [m, geos] of sets) { const o = new THREE.Mesh(mergeGeometries(geos), m); o.castShadow = m === foeToon; group.add(o); }
+}
+for (const o of [foeJaw, ...foeHands, ...foeEyes]) bake(o);
+bake(foe, [foeJaw, ...foeHands, ...foeEyes, ...foeTail]);
+const foeSkin = new THREE.InstancedMesh(new THREE.BoxGeometry(0.41, 0.41, 0.41), mat(0xffffff), foeCells.length), foeInk = new THREE.InstancedMesh(foeSkin.geometry, inkMat('0.03', true), foeCells.length);
+foeCells.forEach(([x, y, z], k) => { foeSkin.setMatrixAt(k, M.makeTranslation(x, y, z)); foeSkin.setColorAt(k, C.set(0xffffff)); }); foeInk.instanceMatrix = foeSkin.instanceMatrix; foeSkin.castShadow = true; foeSkin.frustumCulled = foeInk.frustumCulled = false; foe.add(foeSkin, foeInk);
 foe.visible = false; scene.add(foe);
+let foeLook = '';
 function drawFoe(grid) {
   foe.visible = S.foe > 0; if (!foe.visible) return;
   const floor = grid ? HP.y - S.y : L.cols[Math.floor(S.x)].top, place = (d, lane, y) => grid ? P.set((lane - 3) * T3, floor + y, HP.z - d * T3) : P.set(HP.x + d, floor + y, 0);
   const wind = S.shot === null && !S.back ? Math.max(0, 1 - S.foeT / 0.4) : 0, hurt = S.back > 0 && S.back < 0.08, mid = 3 + (S.lx - 3) * 0.5;
-  place(SHOT + 1.2, mid, (grid ? 0.7 : 1.7) + Math.sin(clock * 3) * 0.18); foe.position.copy(P); foe.rotation.set(-wind * 0.25, grid ? 0 : -0.45, hurt ? 0.3 : 0); foe.scale.setScalar((grid ? 1.35 : 1) * (1 + wind * 0.14));
-  const size = grid ? 0.6 : 0.36; for (let k = 0; k < S.foeMax; k++) bits.add(foe.position.x + (k - (S.foeMax - 1) / 2) * size * 1.5, foe.position.y + (grid ? 3.3 : 2.6), foe.position.z, size, size, size, C.set(k < S.foe ? 0xff4f79 : 0x5a4fa8));
-  if (S.shot !== null) { place(S.shot, S.shotLane, 0.75); bugs.put(P.x, P.y, P.z, grid ? 0 : -0.5); }
-  else if (S.back > 0) { const f = 1 - S.back / 0.35; place(SHOT * f, S.shotLane + (mid - S.shotLane) * f, 0.8 + f + Math.sin(f * Math.PI)); bugs.put(P.x, P.y, P.z, clock * 20); }
+  const lost = 1 - S.foe / S.foeMax, thrown = S.shot !== null ? Math.max(0, 1 - (SHOT - S.shot) / 1.6) : 0, open = Math.max(wind, thrown);
+  place(SHOT + 1.2, mid, (grid ? 0.6 : 1.6) + Math.sin(clock * 3) * 0.18); foe.position.copy(P); foe.rotation.set(-wind * 0.2 + thrown * 0.2, grid ? 0 : -0.5, hurt ? 0.3 : Math.sin(clock * 1.7) * 0.04); foe.scale.setScalar((grid ? 1.25 : 0.86) * (1 + wind * 0.1));
+  foeJaw.position.y = -0.82 - open * 0.36 + Math.sin(clock * 4) * 0.02;
+  foeHands.forEach((o, k) => { const d = k ? 1 : -1, lead = k ? 0 : 1; o.position.set(d * (1.95 + 0.1 * Math.sin(clock * 2 + k)), -0.35 + Math.sin(clock * 2.6 + k * 2) * 0.14 + lead * (wind * 1.3 - thrown * 0.3), 0.5 + lead * (thrown * 1.1 - wind * 0.5)); o.rotation.set(lead * (thrown * 0.7 - wind * 0.9), 0, d * 0.18); });
+  foeTail.forEach((o, k) => o.position.set(Math.sin(clock * 3 - k * 0.8) * 0.1 * (k + 1), -1.5 - k * 0.42, -0.2));
+  for (const e of foeEyes) e.scale.y = hurt || clock % 3.4 < 0.1 ? 0.15 : 1 + open * 0.15;
+  const look = hurt + '/' + lost; if (look !== foeLook) { foeLook = look; foeCells.forEach((q, k) => foeSkin.setColorAt(k, hurt ? C.set(0xffffff) : hash(k, 5) % 100 < lost * 100 ? C.setHSL(0.4, 0.7, [0.62, 0.5, 0.42][k % 3]) : C.setHSL(0.71, 0.32, [0.84, 0.78, 0.72][k % 3]))); foeSkin.instanceColor.needsUpdate = true; }
+  const size = grid ? 0.42 : 0.28; for (let k = 0; k < S.foeMax; k++) bits.add(foe.position.x + (k - (S.foeMax - 1) / 2) * size * 1.5, foe.position.y + (grid ? 2.6 : 1.8), foe.position.z + 0.2, size, size, size, C.set(k < S.foe ? 0xff4f79 : 0x5a4fa8));
+  if (S.shot !== null) { place(S.shot, S.shotLane, 0.8); flyer(P.x, P.y, P.z, grid ? 0 : -0.6); }
+  else if (S.back > 0) { const f = 1 - S.back / 0.35; place(SHOT * f, S.shotLane + (mid - S.shotLane) * f, 0.8 + f + Math.sin(f * Math.PI)); flyer(P.x, P.y, P.z, clock * 20); }
 }
 const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.05, 28, 20), new THREE.MeshBasicMaterial({ color: 0xffe37a, transparent: true, opacity: 0.1, depthWrite: false }));
 const rim = new THREE.Mesh(new THREE.SphereGeometry(1.12, 28, 20), new THREE.MeshBasicMaterial({ color: 0xffb800, side: THREE.BackSide, transparent: true, opacity: 0.3, depthWrite: false }));
@@ -820,25 +893,26 @@ function drawGrid(dt) {
 
   for (let r = Math.max(0, i0 - 4); r < Math.min(M.rows.length, i0 + 30); r++) {
     if (M.rows[r].void) continue;
-    const q = M.rows[r], z = -(r + 0.5) * T3, y = M.hill[r], hue = HUES[(L.startYear - q.year) % HUES.length];
-    for (let l = 0; l < 7; l++) {
+    const sink = r > i0 && S.foeMax && r >= S.boss.to ? S.foe ? S.shots ? 99 : 16 * (1 - S.foeT) ** 2 : S.go ? 14 * (S.go / S.goT) ** 2 : 0 : 0;
+    const q = M.rows[r], z = -(r + 0.5) * T3, y = M.hill[r] - sink, hue = HUES[(L.startYear - q.year) % HUES.length];
+    if (sink < 20) for (let l = 0; l < 7; l++) {
       const c = q.cells[l], x = (l - 3) * T3, lv = c ? c.level : 0, key = r + ':' + l;
       if (q.hz[l] !== 'hole') {
         const lit = c && (taken.has(key) || filled.has(c.di));
         if (lv) tone(hue, lv, lit ? 0.12 : 0); else if (c && filled.has(c.di)) C.setHSL(0.12, 0.95, 0.62); else C.setHSL(((hueNow + 95) % 360) / 360, 0.42, (r + l) % 2 ? 0.36 : 0.32);
         ground.add(x, y + lv * 0.1 - 0.47, z, T3 / 0.98, 1, T3 / 0.98, C);
       }
-      if (q.hz[l] === 'bug') { bugs.put(x, y + 0.9 + Math.abs(Math.sin(clock * 5 + r)) * 0.18, z, Math.sin(clock * 3 + r) * 0.3); }
+      if (q.hz[l] === 'bug') crawler(x, y + 0.05, z, Math.sin(clock * 3 + r) * 0.3, 1.2);
       if (!c || taken.has(key)) continue;
       if (c.coin) { const o = coins.put(x, y + 1.3, z); if (o) o.rotation.y = clock * 3; }
       else if (c.cube) bits.add(x, y + 0.8 + Math.sin(clock * 4 + r) * 0.1, z, 0.46, 0.46, 0.46, C.setHSL(0.12, 1, 0.6));
       if (q.boost === l) for (const o of [-0.35, 0.35]) { const a = pads.put(x, y + 0.75, z + o); if (a) a.rotation.set(-Math.PI / 2, 0, 0); }
     }
-    if (q.bar) for (let l = 0; l < 7; l++) if (!(q.cells[l] && q.cells[l].level)) {
+    if (q.bar && sink < 20) for (let l = 0; l < 7; l++) if (!(q.cells[l] && q.cells[l].level)) {
       const x = (l - 3) * T3; bits.add(x, y + 0.62, z, T3, 0.24, 0.24, C.set(0xff4f79)); bits.add(x, y + 0.24, z, T3, 0.14, 0.18, C.set(0xffd23f));
       bits.add(x - T3 / 2, y + 0.4, z, 0.16, 0.85, 0.3, C.set(0x5b2a86));
     }
-    for (const d of [-1, 1]) for (let k = 0; k < 3; k++) { const h = 2 + (q.sum ? q.sum * 0.35 : 0) + hash(r * 3 + k, d + 7) % 6 + k * 2.4; city.add(d * (11.6 + k * 3.4), y - 6 + h / 2, z, 2.5, h + 8, T3 * 0.82, tone((hue + 85 + k * 25) % 360, 2, -0.06 + k * 0.08)); }
+    for (const d of [-1, 1]) for (let k = 0; k < 3; k++) { const h = 2 + (q.sum ? q.sum * 0.35 : 0) + hash(r * 3 + k, d + 7) % 6 + k * 2.4; city.add(d * (11.6 + k * 3.4), M.hill[r] - 6 + h / 2, z, 2.5, h + 8, T3 * 0.82, tone((hue + 85 + k * 25) % 360, 2, -0.06 + k * 0.08)); }
   }
   flag.position.set(0, M.hill[M.finish - 1], -(M.finish + 2) * T3);
   const zf = pz + (S.lead - 4.5) * 1.5;
@@ -891,7 +965,8 @@ function draw(dt) {
     }
     if (c.cube && !taken.has(i)) bits.add(x, pickY(c, i), 0, 0.42, 0.42, 0.42, c.level ? tone(ch, c.level, 0.1) : C.setHSL(0.12, 1, 0.6));
     if (c.coin && !taken.has(i)) { const o = coins.put(x, pickY(c, i), 0); if (o) o.rotation.y = clock * 3; }
-    if (c.bug !== undefined) { bugs.put(x, c.floor + c.bug + 1.0, 0, -0.4 + Math.sin(clock * 5 + i) * 0.2); }
+    if (c.bug !== undefined) flyer(x, c.floor + c.bug + 1.0 + Math.sin(clock * 5 + i) * 0.08, 0, -0.5 + Math.sin(clock * 3 + i) * 0.15);
+    if (c.crawl) crawler(x, c.top, 0, -0.6);
   }
   flag.position.set(L.finish + 3, L.cols[L.finish].top, -0.5);
 
@@ -905,7 +980,7 @@ function draw(dt) {
   drawFoe(grid);
   for (const p of parts) { const s = 0.18 * p.t / 0.6; bits.add(p.x, p.y, p.z, s, s, s, p.color); }
   for (const d of dust) { const q = Math.sin(Math.min(1, d.t / 0.45) * Math.PI) * d.s; puffs.add(d.x, d.y, d.z, q, q, q, C.set(0xffffff)); }
-  for (const b of [ground, city, bits, tide, puffs, bugs, coins, pads]) b.flush();
+  for (const b of [ground, city, bits, tide, puffs, crawlers, flyers, wings, coins, pads]) b.flush();
   face.visible = !grid;
   if (!grid) face.position.set(S.x - 0.6 - left * 0.94 * S.lead / MAX_LEAD - 1.5, camY + 3.4 + Math.sin(clock * 3) * 0.25, 3.5); face.scale.setScalar(1 + Math.max(0, 5 - S.lead) * 0.06);
 
