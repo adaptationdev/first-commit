@@ -8,13 +8,13 @@ A small, visual browser game to show on X (Twitter). It must be understood in 5 
 
 ## Current state
 
-Playable from start to finish. All 13 tests pass.
+Playable from start to finish. All 15 tests pass.
 
 | Area | State |
 |---|---|
-| Side view, third person and mixed view | Done |
-| Blank zones for quiet profiles | Done |
-| Tutorial (8 steps) and one-time hints | Done |
+| Side view and third person, swapping every quarter | Done |
+| The Silence, a mini boss for long blank runs, and the trip | Done, difficulty not yet judged by the owner |
+| Tutorial (9 steps) and one-time hints | Done |
 | English by default, Spanish, settings (language and volume) | Done |
 | Pause menu with exit (Esc) | Done |
 | Shared links open the profile directly, with one tip | Done |
@@ -40,7 +40,8 @@ Playable from start to finish. All 13 tests pass.
 - **Shared links skip the tutorial**, so a visitor from X sees the profile in one click.
 - **Backwards in time**, because plain runners based on the contribution graph already exist (Commit Dash, git.gp). The first commit is the ending.
 - **Commits are always safe** in third person, so the real data is the good path and blank days are the danger.
-- **Blank days are part of the game.** The owner's profile has 33 active days since December 2018. Long silences are compressed, announced ("112 blank days") and can be filled with gold cubes.
+- **No map on long silences**, at the owner's request (2026-12-29). Hologram ground was removed. His profile has 33 active days in 2942 and 13 runs of 14 or more empty days, so blank ground was over half the course. Now 12 of them are a boss and a trip. The cap keeps quiet profiles from being only fights. A clean run of his profile takes about 2 minutes, over half of it in fights.
+- **The view can't be chosen** and swaps every quarter, at the owner's request. A quarter lasts about 15 s in the side view and 4 s in third person when there are no fights.
 - **The owner likes the side view as it is.** Third person was added next to it, not in its place.
 - **No clip mode.** It was built and removed on 2026-12-29: the owner will make the video for X with Remotion.
 - **No comments in the code**, at the owner's request (2026-12-29). The notes that matter are in `AGENTS.md`.

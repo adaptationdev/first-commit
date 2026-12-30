@@ -11,7 +11,7 @@ export async function launch() {
   const errors = [];
   async function open({ width = 900, height = 560, locale = 'es-MX', query = '', seen = true, api = 'block', data = [] } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, locale });
-    if (seen) await context.addInitScript(() => { for (const k of ['tut', 'holo', 'grid']) localStorage.setItem('fc:' + k, '1'); });
+    if (seen) await context.addInitScript(() => { for (const k of ['tut', 'boss', 'grid']) localStorage.setItem('fc:' + k, '1'); });
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(String(e)));
     await page.route('https://fonts.g*/**', r => r.abort());

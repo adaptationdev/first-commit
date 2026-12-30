@@ -55,8 +55,8 @@ test('items never force a risk', async () => {
 test('a hole in third person is a fall, and a jump clears it', async () => {
   const page = await game.open();
   const out = await page.evaluate(() => {
-    const F = FirstCommit, L = F.buildLevel(F.savedProfile('moiseshernandez26'), F.TODAY), n = { holes: 0, fell: 0, up: 0, cleared: 0 };
-    L.grid.rows.forEach((q, r) => q.hz.forEach((h, l) => {
+    const F = FirstCommit, n = { holes: 0, fell: 0, up: 0, cleared: 0 };
+    for (const L of [F.savedProfile('moiseshernandez26'), ...['daily', 'week', 'rare'].map(F.demo)].map(d => F.buildLevel(d, F.TODAY))) L.grid.rows.forEach((q, r) => q.hz.forEach((h, l) => {
       if (h !== 'hole') return; n.holes++;
       const run = jump => { const s = Object.assign(F.newRun(2, 0, 0), { view: 'grid', r: r - 0.4, lane: l, lx: l, v: 5.4 }); for (let k = 0; k < 90 && !s.dead; k++) { F.stepGrid(L, s, jump && k === 0, jump, 0); if (!jump && s.vy > 0) n.up++; if (jump && s.r > r + 1) break; } return s.dead; };
       if (run(false) === 'fall') n.fell++; if (!run(true)) n.cleared++;
@@ -64,6 +64,48 @@ test('a hole in third person is a fall, and a jump clears it', async () => {
     return n;
   });
   assert.ok(out.holes > 50); assert.deepEqual([out.fell, out.up, out.cleared], [out.holes, 0, out.holes]);
+  await page.context().close();
+});
+
+test('long silences are a boss and a fast trip, never ground', async () => {
+  const page = await game.open();
+  const out = await page.evaluate(() => {
+    const F = FirstCommit, fails = [], n = { bosses: 0, own: 0 };
+    const today = F.demo('daily').map((d, i) => i < 40 ? { ...d, level: 0, count: 0 } : d);
+    [F.savedProfile('moiseshernandez26'), ...['daily', 'week', 'rare'].map(F.demo), today].forEach((raw, p) => {
+      const L = F.buildLevel(raw, F.TODAY), { cols, days } = L, rows = L.grid.rows, runs = [];
+      for (let i = 0; i < days.length; i++) if (!days[i].level) { let j = i; while (!days[j].level) j++; if (j - i >= 14) runs.push(j - i); i = j; }
+      const side = [...new Set(cols.map(c => c.boss).filter(Boolean))], grid = rows.map(q => q.boss).filter(Boolean), want = Math.min(12, runs.length);
+      if (side.length !== want || grid.length !== want) fails.push(p + ' bosses ' + [side.length, grid.length, want]);
+      n.bosses += want; if (!p) n.own = want;
+      cols.forEach((c, i) => { if (c.void && (c.top || days[c.di].level)) fails.push(p + ' ground in the void ' + i); });
+      rows.forEach((q, r) => { if (q.void && (q.green.length || q.bar || q.hz.some(Boolean) || q.cells.some(c => c?.cube))) fails.push(p + ' something in the void ' + r); });
+      const play = (s, move) => { for (let k = 0; k < 120 * 40 && !s.dead; k++) { move(s); if (s.foeMax && !s.foe && !s.go) break; } return s; };
+      side.forEach(b => {
+        const x = cols.findIndex(c => c.boss === b) - 1, mk = () => F.newRun(x, cols[x].top, 0), bot = play(mk(), s => { const q = F.botInput(L, s, {}); F.step(L, s, q.press, q.hold); }), idle = play(mk(), s => F.step(L, s, false, false));
+        if (bot.dead || bot.hits || cols[Math.floor(bot.x)].di !== b.j) fails.push(p + ' side win ' + b.i); if (idle.dead !== 'tide' || idle.foe !== idle.foeMax) fails.push(p + ' side idle ' + b.i);
+      });
+      grid.forEach(b => {
+        const r = rows.findIndex(q => q.boss === b), mk = () => Object.assign(F.newRun(2, 0, 0), { view: 'grid', r }), bot = play(mk(), s => { const q = F.botGrid(L, s, {}); F.stepGrid(L, s, q.press, q.hold, q.dir); }), idle = play(mk(), s => F.stepGrid(L, s, false, false, 0));
+        const dodge = play(mk(), s => F.stepGrid(L, s, false, false, s.shot > 0 && s.shot < 3 && s.lane === s.shotLane ? (s.lane > 3 ? -1 : 1) : 0));
+        if (bot.dead || bot.hits || !rows[Math.floor(bot.r)].cells.some(c => c?.di === b.j)) fails.push(p + ' grid win ' + b.i); if (idle.dead !== 'tide') fails.push(p + ' grid idle ' + b.i); if (dodge.dead || dodge.hits) fails.push(p + ' grid dodge ' + b.i);
+      });
+    });
+    return { fails: fails.slice(0, 9), ...n };
+  });
+  assert.deepEqual(out.fails, []); assert.equal(out.own, 12); assert.ok(out.bosses > 25);
+  await page.context().close();
+});
+
+test('beating a boss fills its days and lands on the next commit', async () => {
+  const page = await game.open({ width: 375, height: 700, query: '?user=moiseshernandez26', locale: 'en-US' });
+  await page.waitForFunction(() => FirstCommit.state().mode === 'play');
+  await page.evaluate(() => { const { S, L } = FirstCommit.state(); S.x = L.cols.findIndex(c => c.boss) - 2; S.y = L.cols[Math.floor(S.x)].top; S.vy = 0; });
+  await page.waitForFunction(() => FirstCommit.state().S.foe > 0); const boss = await page.evaluate(() => { const { i, j, len } = FirstCommit.state().S.boss; return { i, j, len }; });
+  await page.evaluate(() => { window.auto = setInterval(() => { const { S } = FirstCommit.state(); if (S.shot > 0 && S.shot < 2.2 && S.ground) { dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); setTimeout(() => dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' })), 30); } }, 8); });
+  await page.waitForFunction(() => { const { S } = FirstCommit.state(); return FirstCommit.filled() && !S.foe && !S.go; }, null, { timeout: 60000 });
+  const at = await page.evaluate(() => { const { S, L } = FirstCommit.state(); return { here: S.view === 'grid' ? L.grid.rows[Math.floor(S.r)].cells.find(c => c?.level)?.di : L.cols[Math.floor(S.x)].di, filled: FirstCommit.filled() }; });
+  assert.ok(at.here >= boss.j && at.here < boss.j + 7, `${at.here} after ${boss.j}`); assert.equal(at.filled, boss.len);
   await page.context().close();
 });
 
@@ -129,19 +171,20 @@ test('profiles load from the API, the bundled copy or pasted text', async () => 
   await paste.waitForFunction(() => FirstCommit.state().mode === 'play'); await paste.context().close();
 });
 
-test('mixed view swaps camera when the year changes', async () => {
+test('the view changes every quarter and cannot be chosen', async () => {
   const page = await game.open({ width: 640, height: 480 });
-  await page.click('#bot');
-  await page.evaluate(() => { const { S, L } = FirstCommit.state(); FirstCommit.later(); let k = L.cols.findIndex(c => c.year < L.startYear) - 1; while (!L.cols[k].top) k--; S.x = k; S.y = L.cols[k].top + 0.1; S.vy = 0; });
+  assert.equal(await page.locator('#views').count(), 0); await page.click('#bot');
+  await page.evaluate(() => { const { S, L } = FirstCommit.state(), part = d => d.slice(0, 5) + Math.floor((+d.slice(5, 7) - 1) / 3), first = part(L.days[0].date); FirstCommit.later(); let k = L.cols.findIndex(c => part(c.date) !== first) - 1; while (!L.cols[k].top) k--; S.x = k; S.y = L.cols[k].top + 0.1; S.vy = 0; });
   await page.waitForFunction(() => FirstCommit.state().S.view === 'grid', null, { timeout: 60000 });
   await page.context().close();
 });
 
 test('third person controls: arrows, swipe, tap and mute', async () => {
   const page = await game.open({ width: 375, height: 700 });
-  await page.click('#v-grid'); await page.click('[data-t=week]');
-  await page.keyboard.press('ArrowLeft'); await page.waitForFunction(() => FirstCommit.state().S.lane === 2);
-  await page.mouse.move(180, 450); await page.mouse.down(); await page.mouse.move(230, 450); await page.waitForFunction(() => FirstCommit.state().S.lane === 3); await page.mouse.up();
+  await page.click('[data-t=week]'); await page.evaluate(() => FirstCommit.swap()); await page.waitForFunction(() => FirstCommit.state().S.view === 'grid');
+  const lane = await state(page, 'S.lane');
+  await page.keyboard.press('ArrowLeft'); await page.waitForFunction(l => FirstCommit.state().S.lane === l - 1, lane);
+  await page.mouse.move(180, 450); await page.mouse.down(); await page.mouse.move(230, 450); await page.waitForFunction(l => FirstCommit.state().S.lane === l, lane); await page.mouse.up();
   await page.mouse.click(180, 450); await page.waitForFunction(() => FirstCommit.state().S.y > 0.5);
   await page.keyboard.press('m'); assert.equal(await page.getAttribute('#snd', 'aria-pressed'), 'false');
   await page.context().close();
@@ -149,6 +192,7 @@ test('third person controls: arrows, swipe, tap and mute', async () => {
 
 test('the tutorial teaches every element and can be completed', async () => {
   const page = await game.open({ width: 480, height: 360, seen: false });
+  await page.evaluate(() => setInterval(() => { const { S, mode } = FirstCommit.state(); if (mode === 'play' && S.shot > 0 && S.shot < 2.2 && S.ground) { dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); setTimeout(() => dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' })), 30); } }, 8));
   await page.click('#how'); const seen = [], hold = { jump: 1.2, high: 2.6, star: 1.2, fly: 3.5 };
   for (let i = 0; i < 40; i++) {
     await page.waitForFunction(() => ['tip', 'end'].includes(FirstCommit.state().mode), null, { timeout: 90000 });
@@ -158,7 +202,7 @@ test('the tutorial teaches every element and can be completed', async () => {
     await page.waitForFunction(([x, d]) => { const { S } = FirstCommit.state(); return S.x > x + d || S.x < x; }, [x, hold[tip] || 0.1], { timeout: 90000 });
     await page.keyboard.up('Space');
   }
-  for (const id of ['tide', 'jump', 'high', 'dash', 'star', 'fly', 'cube', 'bug']) assert.ok(seen.includes(id), 'missing ' + id);
+  for (const id of ['tide', 'jump', 'high', 'dash', 'star', 'fly', 'cube', 'bug', 'boss']) assert.ok(seen.includes(id), 'missing ' + id);
   assert.equal(await state(page, 'S.won'), true);
   await page.context().close();
 });

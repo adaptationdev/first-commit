@@ -30,8 +30,6 @@ button.main{background:var(--sun)}form button{flex:0 0 auto}
 .lang{display:flex;gap:8px}
 .lang button{flex:1;background:#fff}
 .lang [aria-pressed=true]{background:var(--sun)}
-.seg{display:flex;gap:6px;align-items:center}.seg span{flex:none;font-weight:800}.seg button{min-height:44px;padding:0 6px;box-shadow:none;background:#fff;font-size:15px;line-height:1.1}
-.seg [aria-pressed=true]{background:var(--sun)}
 #demos button{flex:1 1 0;padding:0 6px;font-size:15px;line-height:1.15}
 #snd{position:fixed;z-index:3;left:16px;bottom:18px;width:52px;padding:0;display:grid;place-items:center}
 #snd.top{bottom:auto;top:14px}
@@ -93,7 +91,6 @@ small{font-size:13px;color:#574d7a}
   <div id="msg" role="status"></div>
   <div id="paste" hidden><span data-t="pasteP"></span><a id="pasteA" target="_blank" rel="noopener"></a><textarea id="json" data-ph="pasteHere"></textarea></div>
   <div class="row" id="demos"></div>
-  <div class="seg" id="views"><span data-t="view"></span><button id="v-mix" data-t="vMix"></button><button id="v-side" data-t="vSide"></button><button id="v-grid" data-t="vGrid"></button></div>
   <div class="row"><button id="how" data-t="how"></button><button id="bot" data-t="watch"></button></div>
   <p data-t="keys"></p>
   <small data-t="note"></small>
@@ -118,7 +115,7 @@ const THREE = await import('three');
 const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 
-const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12;
+const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12, SILENCE = 14, MAX_BOSSES = 12;
 
 const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
 
@@ -133,6 +130,10 @@ function buildLevel(raw, today) {
   days.forEach((d, i) => { const y = d.date.slice(0, 4); if (!(y in best) || d.count > days[best[y]].count) best[y] = i; });
   const bestSet = new Set(Object.values(best).filter(i => days[i].level));
 
+  const runs = [];
+  for (let i = 0; i < n; i++) if (!days[i].level) { let j = i; while (!days[j].level) j++; if (j - i >= SILENCE) runs.push({ i, j, len: j - i }); i = j; }
+  const bosses = new Map(runs.sort((a, b) => b.len - a.len || a.i - b.i).slice(0, MAX_BOSSES).map(b => [b.i, b]));
+
   let items = [];
   for (let i = 0; i < n;) {
     if (days[i].level) {
@@ -142,17 +143,11 @@ function buildLevel(raw, today) {
     }
     let j = i; while (j < n && !days[j].level) j++;
     const len = j - i;
-    if (len <= MAX_GAP || (!sparse && len <= MAX_FLIGHT)) {
-      for (let k = i; k < j; k++) items.push({ i: k, span: 1, lv: 0, kind: len > MAX_GAP ? 'fly' : 'day' });
-    } else {
-      const size = Math.max(14, Math.min(64, Math.round(14 + len / 7)));
-      let kind = 'holo', until = 0;
-      for (let k = 0; k < size; k++) {
-        if (k >= until) { if (k) kind = kind === 'holo' ? 'fly' : 'holo'; until = k + 16 + hash(i, k) % 7; if (size - until < 9) until = size; }
-        const a = i + Math.floor(k * len / size), b = i + Math.floor((k + 1) * len / size), h = hash(a, k);
-        items.push({ i: Math.min(a, j - 1), span: b - a, kind, lv: kind === 'holo' && h % 5 ? 1 + (hash(i, k >> 3) + h % 2) % 4 : 0, blank: k ? 0 : len, cube: kind === 'holo' ? k % 9 > 2 && k % 9 < 6 : k % 5 < 2 });
-      }
-    }
+    if (bosses.has(i)) {
+      const size = Math.max(14, Math.min(50, Math.round(12 + len / 12)));
+      for (let k = 0; k < 9; k++) items.push({ i, span: 0, lv: 0, kind: 'arena' });
+      for (let k = 0; k < size; k++) { const a = i + Math.floor(k * len / size); items.push({ i: a, span: i + Math.floor((k + 1) * len / size) - a, lv: 0, kind: 'void' }); }
+    } else for (let k = i; k < j; k++) items.push({ i: k, span: 1, lv: 0, kind: len > MAX_GAP ? 'fly' : 'day', cube: sparse && len > MAX_GAP && (k - i) % 5 < 2 });
     i = j;
   }
   if (!sparse) for (let i = 0; i < items.length;) {
@@ -164,18 +159,23 @@ function buildLevel(raw, today) {
 
   const cols = [];
   let h = 2, sincePeak = 0, streak = 0, prevDay = -1;
-  const make = (q, o) => ({ di: q.i, span: q.span, date: days[q.i].date, year: +days[q.i].date.slice(0, 4), level: q.kind === 'holo' ? 0 : days[q.i].level, lv: q.lv, holo: q.kind === 'holo', blank: q.blank, cube: q.cube, top: 0, ...o });
+  const make = (q, o) => ({ di: q.i, span: q.span, date: days[q.i].date, year: +days[q.i].date.slice(0, 4), level: days[q.i].level, lv: q.lv, cube: q.cube, top: 0, ...o });
   const runway = (i, len) => { for (let k = 0; k < len; k++) cols.push(make({ i, span: 0, lv: 1, kind: 'day' }, { top: h, level: 1, runway: true })); };
   runway(0, 10);
   for (let i = 0; i < items.length;) {
-    const isFly = items[i].kind === 'fly';
-    let j = i; while (j < items.length && (items[j].kind === 'fly') === isFly) j++;
-    if (isFly) {
+    const kind = items[i].kind, isFly = kind === 'fly';
+    let j = i; while (j < items.length && items[j].kind === kind) j++;
+    if (kind === 'arena') {
+      const boss = { ...bosses.get(items[i].i) }; streak = 0;
+      for (let k = i; k < j; k++) cols.push(make(items[k], { arena: true, top: h, boss: k - i >= 3 ? boss : undefined }));
+      let e = j; while (e < items.length && items[e].kind === 'void') cols.push(make(items[e++], { void: true, floor: h }));
+      boss.to = cols.length; j = e;
+    } else if (isFly) {
       const len = Math.max(4, Math.min(j - i, MAX_FLIGHT)), ratio = (j - i) / len;
       for (let k = 0; k < len; k++) {
         const a = Math.min(j - 1, i + Math.floor(k * ratio)), b = Math.min(j, Math.max(a + 1, i + Math.floor((k + 1) * ratio))), part = items.slice(a, b);
         const lit = part.find(q => q.lv), coin = part.some(q => bestSet.has(q.i));
-        const c = make(lit || part[0], { fly: true, coin, floor: h, span: part.reduce((s, q) => s + q.span, 0), blank: part.find(q => q.blank)?.blank, cube: !coin && (!!lit || part.some(q => q.cube)) });
+        const c = make(lit || part[0], { fly: true, coin, floor: h, span: part.reduce((s, q) => s + q.span, 0), cube: !coin && (!!lit || part.some(q => q.cube)) });
         if (k >= 6 && k <= len - 4 && k % 7 === 6) c.bug = hash(a, 3) % 3 === 0 ? 3.4 : hash(a, 3) % 3 === 1 ? 0 : 1.7;
         cols.push(c);
       }
@@ -222,10 +222,11 @@ function buildLevel(raw, today) {
   placeItems(cols);
   const finish = cols.length;
   runway(n - 1, 40);
-  return { cols, days, finish, firstDate: days[n - 1].date, startYear: cols[0].year, grid: buildGrid(days, bestSet) };
+  return { cols, days, finish, firstDate: days[n - 1].date, startYear: cols[0].year, grid: buildGrid(days, bestSet, bosses) };
 }
 
-function buildGrid(days, bestSet) {
+const quarterOf = d => +d.slice(0, 4) * 4 + Math.floor((+d.slice(5, 7) - 1) / 3);
+function buildGrid(days, bestSet, bosses) {
   const epoch = d => Math.round(Date.parse(d + 'T00:00Z') / 864e5), week = e => Math.floor((e + 4) / 7);
   const w0 = week(epoch(days[0].date)), rows = [], rowOf = [];
   days.forEach((d, i) => {
@@ -235,13 +236,20 @@ function buildGrid(days, bestSet) {
   });
   const count = rows.length;
   rows.forEach((q, r) => {
-    q.di = q.cells.find(c => c).di; const d = days[q.di]; q.year = +d.date.slice(0, 4); q.half = d.date.slice(5, 7) > '06';
+    q.di = q.cells.find(c => c).di; const d = days[q.di]; q.year = +d.date.slice(0, 4); q.part = quarterOf(d.date);
     q.green = q.cells.map((c, l) => c && c.level ? l : -1).filter(l => l >= 0); q.sum = q.cells.reduce((s, c) => s + (c ? c.level : 0), 0);
   });
   for (let r = 0; r < count;) {
     let j = r; while (j < count && !rows[j].green.length) j++;
     if (j - r >= 6) { rows[r].blank = (j - r) * 7; for (let k = r + 1; k < j - 1; k++) rows[k].warp = true; }
     r = Math.max(j, r + 1);
+  }
+  for (const b of bosses.values()) {
+    let a = rowOf[b.i]; while (rows[a].green.length) a++;
+    let to = a; while (to < count && !rows[to].green.length) to++;
+    rows[a].boss = { ...b, to }; rows[a].blank = 0;
+    for (let k = a + 1; k < to; k++) rows[k].void = true;
+    for (let k = Math.max(0, a - 2); k < Math.min(count, to + 3); k++) rows[k].safe = true;
   }
   let path = 3;
   rows.forEach((q, r) => {
@@ -255,7 +263,7 @@ function buildGrid(days, bestSet) {
   });
   let lastBar = 0;
   rows.forEach((q, r) => {
-    const fresh = [0, 1, 2, 3, 4].some(k => !rows[r - k] || rows[r - k].half !== q.half) || r > count - 4;
+    const fresh = q.safe || r < 5 || [1, 2, 3].some(k => rows[r - k].part !== q.part) || r > count - 4;
     if (!fresh) {
       const free = q.cells.map((c, l) => c && !c.level && ![rows[r - 1], q, rows[r + 1]].some(z => z && z.path === l) && ![-2, -1, 1, 2].some(d => rows[r + d]?.cells[l]?.coin) ? l : -1).filter(l => l >= 0);
       if (r - lastBar >= 7 && hash(r, 9) % 3 === 0 && q.green.length < 6) { q.bar = true; lastBar = r; }
@@ -264,22 +272,15 @@ function buildGrid(days, bestSet) {
     const strong = q.green.find(l => q.cells[l].count >= 8 && !q.cells[l].coin);
     if (q.green.length >= 5 && r % 3 === 0) q.boost = q.green.find(l => !q.cells[l].coin); else if (days.length && strong !== undefined && q.green.length < 4) q.boost = strong;
   });
-  rows.forEach((q, r) => { const on = q.cells[q.path]; if (on && !on.level && (r >> 2) % 2 === 0 && ![rows[r - 1], q, rows[r + 1]].some(z => z && z.bar)) on.cube = true; });
+  rows.forEach((q, r) => { const on = q.cells[q.path]; if (on && !on.level && !q.void && !q.boss && (r >> 2) % 2 === 0 && ![rows[r - 1], q, rows[r + 1]].some(z => z && z.bar)) on.cube = true; });
   const hill = rows.map((q, r) => { let s = 0; for (let k = -3; k <= 3; k++) s += Math.min(16, (rows[r + k] || q).sum); return s / 7 * 0.16 + Math.sin(r * 0.23) * 0.55 + Math.sin(r * 0.09 + 1) * 0.8; });
-  for (let k = 0; k < 40; k++) { rows.push({ cells: Array(7).fill(null), hz: Array(7).fill(0), green: [], sum: 0, path, di: days.length - 1, year: rows[count - 1].year, half: rows[count - 1].half, end: true }); hill.push(hill[count - 1]); }
+  for (let k = 0; k < 40; k++) { rows.push({ cells: Array(7).fill(null), hz: Array(7).fill(0), green: [], sum: 0, path, di: days.length - 1, year: rows[count - 1].year, part: rows[count - 1].part, end: true }); hill.push(hill[count - 1]); }
   return { rows, rowOf, hill, finish: count };
 }
 
 const FLOAT = 1.5, REACH = 1.7, FLY_FLOAT = 2.9, FLY_REACH = 1.3;
 const grabs = (c, y) => Math.abs(y + 0.5 - c.itemY) < (c.fly ? FLY_REACH : REACH);
 function placeItems(cols) {
-  for (let i = 0; i < cols.length;) {
-    if (!cols[i].holo || !cols[i].top) { i++; continue; }
-    let j = i; while (j < cols.length && cols[j].holo && cols[j].top === cols[i].top) j++;
-    const some = cols.slice(i, j).some(c => c.cube), n = j - i >= 5 ? Math.min(3, j - i - 4) : 0, a = i + ((j - i - n) >> 1);
-    for (let k = i; k < j; k++) cols[k].cube = some && k >= a && k < a + n;
-    i = j;
-  }
   let ground = 2;
   cols.forEach((c, i) => {
     if (c.top) ground = c.top;
@@ -301,6 +302,9 @@ function buildTutorial(today) {
   const f = cols.length; add(30, { fly: true, floor: 3, level: 0 });
   for (let k = 9; k < 14; k++) { cols[f + k].level = 3; cols[f + k].cube = true; }
   cols[f + 21].bug = 1.7; tips.push({ id: 'cube', x: f + 6 }, { id: 'bug', x: f + 16.5 });
+  add(8, { top: 3 }); tip('boss', -1);
+  const boss = { i: cols.length, j: cols.length + 25, len: 25 };
+  add(3, { top: 3, arena: true, level: 0 }); add(6, { top: 3, arena: true, level: 0, boss }); add(16, { void: true, floor: 3, level: 0 }); boss.to = cols.length;
   add(12, { top: 3 }); placeItems(cols);
   const finish = cols.length; add(40, { top: 3 });
   return { cols, days, finish, firstDate: days[finish].date, startYear: cols[0].year, tips };
@@ -310,11 +314,39 @@ const DT = 1 / 120, G = 42, JUMP = 15, HALF = 0.28;
 const newRun = (x = 2, y = 2, loop = 0) => ({ x, y, vy: 0, ground: true, coy: 0, buf: 0, lead: START_LEAD, inv: 0, hits: 0, loop, shield: false, view: 'side', r: 0, lx: 3, lane: 3, dead: '', won: false });
 const speedAt = (L, s) => Math.min(9.5, 6 + 0.3 * (L.startYear - L.cols[Math.floor(s.x)].year) + s.loop);
 
+const SHOT = 5.5, foeHp = len => len >= 365 ? 4 : len >= 60 ? 3 : 2, shotSpeed = s => Math.min(10, 6.5 + (s.foeMax - s.foe) + s.loop * 0.5);
+function meet(s, boss) { Object.assign(s, { boss, foe: foeHp(boss.len), foeMax: foeHp(boss.len), foeT: 1, shot: null, back: 0, shots: 0, flying: false, lead: Math.max(s.lead, 7) }); }
+function fight(s, press, floor, land) {
+  s.inv -= DT; s.buf -= DT; if (press) s.buf = 0.15;
+  if (s.ground && s.buf > 0) { s.vy = JUMP; s.ground = false; s.buf = 0; }
+  s.vy -= G * DT; s.y += s.vy * DT; s.ground = false;
+  if (s.y <= floor) { s.y = floor; s.vy = 0; s.ground = true; }
+  if (s.back > 0) {
+    s.back -= DT; if (s.back > 0) return;
+    s.foe--; s.foeT = 0.5 + hash(s.boss.i, s.shots) % 5 * 0.12;
+    if (!s.foe) { const grid = s.view === 'grid', time = Math.min(2.2, 0.9 + s.boss.len / 500); Object.assign(s, { go: time, goT: time, from: grid ? s.r : s.x, goal: s.boss.to + 0.3, y0: s.y, y1: land + 1.5, flying: true, ground: false }); }
+  } else if (s.shot !== null) {
+    s.shot -= shotSpeed(s) * DT;
+    if (Math.abs(s.shot) < 0.55 && Math.abs(s.lx - s.shotLane) < 0.6 && s.y - floor < 0.8) { s.shot = null; s.foeT = 0.9; s.hits++; s.inv = 0.7; if (s.shield) s.shield = false; else s.lead -= 3; if (s.lead <= 0) s.dead = 'tide'; }
+    else if (s.shot < -0.7) { s.shot = null; s.back = 0.35; }
+  } else if ((s.foeT -= DT) <= 0) { s.shot = SHOT; s.shotLane = s.lane; s.shots++; }
+}
+function travel(s) {
+  s.go = Math.max(0, s.go - DT); const f = 1 - s.go / s.goT, at = s.from + (s.goal - s.from) * f * f * (3 - 2 * f);
+  if (s.view === 'grid') s.r = at; else s.x = at;
+  s.y = s.y0 + (s.y1 - s.y0) * f + 1.4 * Math.sin(Math.PI * f); s.lead = Math.min(MAX_LEAD, s.lead + DT);
+  if (!s.go) Object.assign(s, { vy: 0, flying: false, inv: 1 });
+}
+const botDodge = s => ({ press: s.ground && s.shot > 0 && s.shot < shotSpeed(s) * 0.28, hold: false, dir: 0 });
+
 function step(L, s, press, hold) {
+  if (s.go) return travel(s);
+  if (s.foe) return fight(s, press, L.cols[Math.floor(s.x)].top, L.cols[s.boss.to].top);
   const v = speedAt(L, s);
   s.x += v * DT; s.inv -= DT; s.coy -= DT; s.buf -= DT;
   if (press) s.buf = 0.1;
-  const c = L.cols[Math.floor(s.x)], front = L.cols[Math.floor(s.x + HALF)], back = L.cols[Math.floor(s.x - HALF)];
+  const c = L.cols[Math.floor(s.x)]; if (c.boss) return meet(s, c.boss);
+  const front = L.cols[Math.floor(s.x + HALF)], back = L.cols[Math.floor(s.x - HALF)];
   const hit = () => { if (s.inv <= 0) { if (s.shield) s.shield = false; else s.lead -= 3; s.hits++; s.inv = 0.7; } };
 
   if (c.fly) {
@@ -347,11 +379,14 @@ function step(L, s, press, hold) {
 
 const gridSpeed = (L, s) => { const q = L.grid.rows[Math.floor(s.r)]; return Math.min(5.4, (3 + 0.12 * (L.startYear - q.year) + 0.4 * s.loop) * (q.warp ? 1.4 : 1)); };
 function stepGrid(L, s, press, hold, dir) {
+  if (s.go) return travel(s);
+  if (s.foe) { if (dir) s.lane = Math.max(0, Math.min(6, s.lane + dir)); s.lx += Math.max(-9 * DT, Math.min(9 * DT, s.lane - s.lx)); return fight(s, press, 0, 0); }
   s.v = (s.v || 3) + (gridSpeed(L, s) - (s.v || 3)) * DT * 3; s.r += s.v * DT;
   s.inv -= DT; s.coy -= DT; s.buf -= DT; if (press) s.buf = 0.12;
   if (dir) s.lane = Math.max(0, Math.min(6, s.lane + dir));
   s.lx += Math.max(-9 * DT, Math.min(9 * DT, s.lane - s.lx));
-  const row = L.grid.rows[Math.floor(s.r)], f = s.r % 1, l = Math.round(s.lx), lit = row.cells[l] && row.cells[l].level;
+  const row = L.grid.rows[Math.floor(s.r)], f = s.r % 1; if (row.boss && f > 0.4) return meet(s, row.boss);
+  const l = Math.round(s.lx), lit = row.cells[l] && row.cells[l].level;
   const hit = () => { if (s.inv <= 0) { if (s.shield) s.shield = false; else s.lead -= 3; s.hits++; s.inv = 0.8; } };
   if (s.ground) s.coy = 0.1;
   if (s.buf > 0 && s.coy > 0) { s.vy = JUMP; s.ground = false; s.buf = s.coy = 0; }
@@ -367,6 +402,7 @@ function stepGrid(L, s, press, hold, dir) {
   if (s.r >= L.grid.finish + 2) s.won = true;
 }
 function botGrid(L, s, mem) {
+  if (s.foe || s.go) return botDodge(s);
   const at = k => L.grid.rows[Math.floor(s.r + k)], goal = at(0.75).path, bar = L.grid.rows[Math.floor(s.r + 0.95)];
   if (mem.hold > 0) mem.hold -= DT;
   const dir = Math.abs(s.lx - s.lane) < 0.05 ? Math.sign(goal - s.lane) : 0;
@@ -386,6 +422,7 @@ function rollout(L, s0, holdFor, time) {
   return 99;
 }
 function botInput(L, s, mem) {
+  if (s.foe || s.go) return botDodge(s);
   const c = L.cols[Math.floor(s.x)];
   if (c.fly) {
     let target = c.floor + 1.6;
@@ -414,7 +451,7 @@ const TEXT = {
     settings: 'Configuración', language: 'Idioma', volume: 'Volumen', done: 'Listo',
     restart: 'Desde el inicio', other: 'Otro perfil', skip: 'Saltar tutorial', week: 'Lunes a viernes', daily: 'Todos los días', rare: 'De vez en cuando',
     empty: 'Ese perfil no tiene contribuciones públicas.', bad: 'Escribe un usuario de GitHub válido.', load: 'Cargando tu historial…', missing: 'No encontré ese usuario.', api: 'Esta vista no permite consultar GitHub.', pasteP: 'Tu usuario puede estar bien. Abre este enlace, copia todo y pégalo aquí:', pasteHere: 'Pega aquí el texto', pasteBad: 'Ese texto no es el historial. Copia la página completa.',
-    view: 'Vista', vMix: 'Mixta', vSide: 'Lateral', vGrid: '3ª persona', soundOn: 'Activar sonido', soundOff: 'Silenciar', nBlank: 'días en blanco', filled: 'días en blanco rellenados',
+    soundOn: 'Activar sonido', soundOff: 'Silenciar', nBlank: 'días en blanco', filled: 'días en blanco rellenados',
     bot: 'Bot en', pts: 'pts', points: 'puntos', tide: 'Marea', pause: 'Pausa', resume: 'Seguir', exit: 'Salir al menú', won: 'Llegaste a tu primer commit', wonP: 'Aquí empezó todo.', lap: 'Otra vuelta, más rápido',
     fell: 'Caíste en', caught: 'La marea te alcanzó.', short: 'Te faltó salto.', from: 'Seguir desde', retry: 'Reintentar',
     nDash: 'Dash: marea más lejos', nStar: 'Mejor día: escudo +200', nBlock: 'El escudo te salvó', nHit: 'La marea se acerca',
@@ -426,10 +463,10 @@ const TEXT = {
       high: ['Días sin commits: huecos', 'Entre más mantienes, más lejos llegas.', 'Mantén presionado para cruzar'],
       dash: ['Flechas: racha o día fuerte', 'Písalas para alejarte de la marea. +25 puntos.'],
       star: ['Estrella: tu mejor día del año', 'Te da un escudo que aguanta un choque. +200 puntos.'],
-      fly: ['Pausa larga: jetpack', 'Mantén para subir y suelta para bajar.', 'Mantén presionado para volar'],
+      fly: ['Pausa corta: jetpack', 'Mantén para subir y suelta para bajar.', 'Mantén presionado para volar'],
       cube: ['Cubos: commits sueltos', 'Solo suman puntos: +10 cada uno.'],
       bug: ['Bugs: esquívalos', 'Si los tocas, la marea se acerca. Tu escudo te salva una vez.'],
-      holo: ['Zona en blanco: hologramas', 'Días sin commits, comprimidos. Los cubos dorados rellenan esos días en tu tablero.'],
+      boss: ['El Silencio: semanas sin commits', 'Cuida tus días vacíos. Salta los bugs que lanza y le rebotarán. Al vencerlo, viajas a tu siguiente commit.', 'Toca o presiona espacio para saltar'],
       grid: ['3ª persona: tu matriz real', '7 carriles, uno por día de la semana. Tus commits siempre son seguros. Esquiva los bugs y salta las barreras. Si caes en un hoyo, pierdes.', '← → o desliza para moverte. Espacio o toque para saltar'] } },
   en: {
     intro: 'Run your GitHub backwards, from today to your first commit. Don’t let the tide catch you.', user: 'GitHub username', run: 'Run', how: 'How to play', watch: 'Watch the bot',
@@ -438,7 +475,7 @@ const TEXT = {
     settings: 'Settings', language: 'Language', volume: 'Volume', done: 'Done',
     restart: 'From the start', other: 'Other profile', skip: 'Skip tutorial', week: 'Monday to Friday', daily: 'Every day', rare: 'Now and then',
     empty: 'That profile has no public contributions.', bad: 'Enter a valid GitHub username.', load: 'Loading your history…', missing: 'I couldn’t find that user.', api: 'This view can’t reach GitHub.', pasteP: 'Your username may be fine. Open this link, copy everything and paste it here:', pasteHere: 'Paste the text here', pasteBad: 'That text isn’t the history. Copy the whole page.',
-    view: 'View', vMix: 'Mixed', vSide: 'Side', vGrid: '3rd person', soundOn: 'Turn sound on', soundOff: 'Mute', nBlank: 'blank days', filled: 'blank days filled',
+    soundOn: 'Turn sound on', soundOff: 'Mute', nBlank: 'blank days', filled: 'blank days filled',
     bot: 'Bot on', pts: 'pts', points: 'points', tide: 'Tide', pause: 'Paused', resume: 'Resume', exit: 'Exit to menu', won: 'You reached your first commit', wonP: 'This is where it all began.', lap: 'Another lap, faster',
     fell: 'You fell on', caught: 'The tide caught you.', short: 'You missed the jump.', from: 'Continue from', retry: 'Try again',
     nDash: 'Dash: tide pushed back', nStar: 'Best day: shield +200', nBlock: 'The shield saved you', nHit: 'The tide is closer',
@@ -450,10 +487,10 @@ const TEXT = {
       high: ['Days without commits: gaps', 'The longer you hold, the farther you go.', 'Hold to cross'],
       dash: ['Arrows: a streak or a big day', 'Step on them to push the tide back. +25 points.'],
       star: ['Star: your best day of the year', 'Gives you a shield that takes one hit. +200 points.'],
-      fly: ['Long break: jetpack', 'Hold to rise, release to drop.', 'Hold to fly'],
+      fly: ['Short break: jetpack', 'Hold to rise, release to drop.', 'Hold to fly'],
       cube: ['Cubes: stray commits', 'They only give points: +10 each.'],
       bug: ['Bugs: dodge them', 'Touching one brings the tide closer. Your shield saves you once.'],
-      holo: ['Blank zone: holograms', 'Days without commits, compressed. Gold cubes fill those days on your board.'],
+      boss: ['The Silence: weeks without commits', 'It guards your blank days. Jump the bugs it throws and they bounce back. Beat it to fly to your next commit.', 'Tap or press space to jump'],
       grid: ['3rd person: your real matrix', '7 lanes, one per weekday. Your commits are always safe. Dodge the bugs and jump the barriers. Fall into a hole and you lose.', '← → or swipe to move. Space or tap to jump'] } }
 };
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -560,7 +597,7 @@ function musicTick() {
   if (!bus || bus.ctx.state !== 'running') return;
   const now = bus.ctx.currentTime; if (stepT < now - 0.2) stepT = now + 0.05;
   bus.music.gain.setTargetAtTime((mode === 'tip' || mode === 'pause') && !$('set').open ? 0.25 : mode === 'end' ? 0.4 : 0.62, now, 0.15);
-  while (stepT < now + 0.16) { playStep(bus, stepN++, stepT, { menu: mode === 'menu', danger: mode === 'play' && S.lead < 4 }); stepT += S16; }
+  while (stepT < now + 0.16) { playStep(bus, stepN++, stepT, { menu: mode === 'menu', danger: mode === 'play' && (S.lead < 4 || S.foe > 0) }); stepT += S16; }
 }
 const SFX = {
   jump: (b, t) => voice(b, b.fx, { t, type: 'square', f: 280, to: 640, len: 0.14, v: 0.12, cut: 3000 }),
@@ -586,7 +623,7 @@ const cv = $('cv'), g = cv.getContext('2d');
 const HUES = [152, 192, 268, 325, 28, 48, 215, 95];
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 let W, H, L, S, name = '', mode = 'menu', bot = true, mem = {}, held = false, pressed = false;
-let score = 0, taken = new Set(), parts = [], pops = [], shake = 0, camY = 2, clock = 0, grids = {}, hueNow = 152, rush = 0, dust = [], filled = new Set(), prefView = 'mix', steer = 0;
+let score = 0, taken = new Set(), parts = [], pops = [], shake = 0, camY = 2, clock = 0, grids = {}, hueNow = 152, rush = 0, dust = [], filled = new Set(), steer = 0;
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: (devicePixelRatio || 1) < 1.5, alpha: true, powerPreference: 'high-performance' });
 const gpuName = (gl => { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); })(renderer.getContext());
@@ -722,6 +759,28 @@ for (const d of [-1, 1]) {
 }
 for (let k = 0; k < 6; k++) { const o = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 4), glow(0xffffff)); o.position.set(-1.05 + k * 0.42, -1.35 + (k % 2) * 0.16, 0.1); o.rotation.z = k % 2 ? 0 : Math.PI; face.add(o); }
 scene.add(face);
+const foe = new THREE.Group();
+{
+  const body = mat(0xb9add9, { emissive: 0x2a1c55 }), dark = mat(0x3b2a78, { emissive: 0x120a30 });
+  foe.add(mesh(round(2.5, 2.5, 1.5, 0.3, 3), body));
+  for (const d of [-1, 1]) {
+    const horn = mesh(new THREE.ConeGeometry(0.34, 1.05, 12), dark, d * 0.85, 1.55, 0); horn.rotation.z = -d * 0.4; foe.add(horn);
+    foe.add(oval(0xff4f79, 0.42, 0.47, 0.1, d * 0.56, 0.25, 0.74), oval(0xffffff, 0.35, 0.4, 0.12, d * 0.56, 0.25, 0.77), oval(0x231942, 0.13, 0.19, 0.08, d * 0.46, 0.18, 0.88));
+    const brow = mesh(round(0.95, 0.24, 0.2, 0.06), mat(0x231942), d * 0.56, 0.72, 0.84, false); brow.rotation.z = d * 0.42; foe.add(brow);
+  }
+  foe.add(oval(0x231942, 0.62, 0.24, 0.08, 0, -0.62, 0.74));
+  for (let k = 0; k < 4; k++) { const o = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 4), glow(0xffffff)); o.position.set(-0.36 + k * 0.24, -0.52, 0.82); o.rotation.z = Math.PI; foe.add(o); }
+}
+foe.visible = false; scene.add(foe);
+function drawFoe(grid) {
+  foe.visible = S.foe > 0; if (!foe.visible) return;
+  const floor = grid ? HP.y - S.y : L.cols[Math.floor(S.x)].top, place = (d, lane, y) => grid ? P.set((lane - 3) * T3, floor + y, HP.z - d * T3) : P.set(HP.x + d, floor + y, 0);
+  const wind = S.shot === null && !S.back ? Math.max(0, 1 - S.foeT / 0.4) : 0, hurt = S.back > 0 && S.back < 0.08, mid = 3 + (S.lx - 3) * 0.5;
+  place(SHOT + 1.2, mid, (grid ? 0.7 : 1.7) + Math.sin(clock * 3) * 0.18); foe.position.copy(P); foe.rotation.set(-wind * 0.25, grid ? 0 : -0.45, hurt ? 0.3 : 0); foe.scale.setScalar((grid ? 1.35 : 1) * (1 + wind * 0.14));
+  const size = grid ? 0.6 : 0.36; for (let k = 0; k < S.foeMax; k++) bits.add(foe.position.x + (k - (S.foeMax - 1) / 2) * size * 1.5, foe.position.y + (grid ? 3.3 : 2.6), foe.position.z, size, size, size, C.set(k < S.foe ? 0xff4f79 : 0x5a4fa8));
+  if (S.shot !== null) { place(S.shot, S.shotLane, 0.75); bugs.put(P.x, P.y, P.z, grid ? 0 : -0.5); }
+  else if (S.back > 0) { const f = 1 - S.back / 0.35; place(SHOT * f, S.shotLane + (mid - S.shotLane) * f, 0.8 + f + Math.sin(f * Math.PI)); bugs.put(P.x, P.y, P.z, clock * 20); }
+}
 const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.05, 28, 20), new THREE.MeshBasicMaterial({ color: 0xffe37a, transparent: true, opacity: 0.1, depthWrite: false }));
 const rim = new THREE.Mesh(new THREE.SphereGeometry(1.12, 28, 20), new THREE.MeshBasicMaterial({ color: 0xffb800, side: THREE.BackSide, transparent: true, opacity: 0.3, depthWrite: false }));
 bubble.position.y = rim.position.y = 0.72; hero.add(bubble, rim);
@@ -760,6 +819,7 @@ function drawGrid(dt) {
   clouds.forEach((o, k) => o.position.set(-60 + ((k * 23 + clock * 0.8) % 125), base + 5 + (k * 7 % 13), pz - 78 - k * 3));
 
   for (let r = Math.max(0, i0 - 4); r < Math.min(M.rows.length, i0 + 30); r++) {
+    if (M.rows[r].void) continue;
     const q = M.rows[r], z = -(r + 0.5) * T3, y = M.hill[r], hue = HUES[(L.startYear - q.year) % HUES.length];
     for (let l = 0; l < 7; l++) {
       const c = q.cells[l], x = (l - 3) * T3, lv = c ? c.level : 0, key = r + ':' + l;
@@ -801,7 +861,7 @@ function makeGrids() {
 
 function draw(dt) {
   const here = where(), grid = S.view === 'grid', hue = HUES[(L.startYear - here.year) % HUES.length], ease = 1 - Math.exp(-dt * 4);
-  setLens(S.view); if (!grid) camY += ((here.fly ? here.floor * 0.3 + S.y * 0.7 + 0.8 : Math.max(1, here.top || camY)) - camY) * ease;
+  setLens(S.view); if (!grid) camY += ((here.fly || here.void ? here.floor * 0.3 + S.y * 0.7 + 0.8 : Math.max(1, here.top || camY)) - camY) * ease;
   hueNow += ((hue - hueNow + 540) % 360 - 180) * ease * 0.5; hueNow = (hueNow + 360) % 360;
   const by = thrift > 2 ? 15 : 3, sky = Math.round((hueNow + 110) / by) * by;
   if (sky !== skyNow) document.body.style.background = `linear-gradient(#3a2f9c,hsl(${skyNow = sky} 72% 66%) 52%,#ffe3b8 88%)`;
@@ -822,10 +882,7 @@ function draw(dt) {
     const c = L.cols[i], x = i + 0.5, ch = HUES[(L.startYear - c.year) % HUES.length];
     if (c.top) {
       const lv = c.ghost ? 0 : c.level;
-      if (c.holo) for (let k = 0; k < 2; k++) {
-        if (filled.has(c.di)) C.setHSL(0.12, 0.95, 0.62 - k * 0.1); else C.setHSL(0.52 + 0.1 * Math.sin(i * 0.4 + clock * 2), 0.75, 0.74 - k * 0.16 + 0.05 * Math.sin(clock * 5 - i));
-        ground.add(x, c.top - 0.28 - k * 0.55, 0, 1, 0.55, 1.9, C);
-      } else for (let k = 0; k < 16 && c.top - k > floorY; k++) ground.add(x, c.top - 0.47 - k, 0, 1, 1, 1.9, tone(ch, lv, -Math.min(0.24, k * 0.07)));
+      for (let k = 0; k < 16 && c.top - k > floorY; k++) ground.add(x, c.top - 0.47 - k, 0, 1, 1, 1.9, c.arena ? C.setHSL(0.71, 0.4, (i % 2 ? 0.44 : 0.4) - Math.min(0.2, k * 0.05)) : tone(ch, lv, -Math.min(0.24, k * 0.07)));
       if (c.boost && !taken.has(i)) for (const o of [-0.22, 0.22]) { const a = pads.put(x + o, c.top + 0.3, 0); if (a) a.rotation.set(0, 0, -Math.PI / 2); }
     }
     for (let r = 0; r < 7; r++) {
@@ -845,6 +902,7 @@ function draw(dt) {
     tide.add(tideX - 0.9 - a * 1.05 + wob, camY - 6 + b * 1.05, 2.4 - k * 1.05, 1, 1, 1, C);
   }
   }
+  drawFoe(grid);
   for (const p of parts) { const s = 0.18 * p.t / 0.6; bits.add(p.x, p.y, p.z, s, s, s, p.color); }
   for (const d of dust) { const q = Math.sin(Math.min(1, d.t / 0.45) * Math.PI) * d.s; puffs.add(d.x, d.y, d.z, q, q, q, C.set(0xffffff)); }
   for (const b of [ground, city, bits, tide, puffs, bugs, coins, pads]) b.flush();
@@ -853,14 +911,14 @@ function draw(dt) {
 
   hero.visible = S.dead !== 'tide' && !(S.inv > 0 && S.hits > (S.hits0 || 0) && mode !== 'tip' && Math.floor(clock * 14) % 3 === 0);
   hero.position.copy(HP); head.rotation.y = grid ? -0.3 : -0.62; hero.rotation.set(0, grid ? Math.PI / 2 - (S.lane - S.lx) * 0.5 : -0.25, S.flying ? -0.2 : Math.max(-0.25, Math.min(0.25, S.vy * 0.015)));
-  const run = S.ground ? Math.sin(clock * 24) * 1.05 : 0.7; legA.rotation.z = run; legB.rotation.z = -run;
+  const run = S.foe && S.ground ? 0.22 : S.ground ? Math.sin(clock * 24) * 1.05 : 0.7; legA.rotation.z = run; legB.rotation.z = -run;
   armA.rotation.z = S.ground ? -run * 0.9 : -2.2; armB.rotation.z = S.ground ? run * 0.9 : -1.6;
   head.position.y = 1.08 + (S.ground ? Math.abs(run) * 0.04 : 0);
   const hurt = S.inv > 0 && S.hits > (S.hits0 || 0), shut = hurt || clock % 2.7 < 0.11; for (const e of eyes) e.scale.y = shut ? 0.14 : 1;
   mouth.scale.set(0.02, hurt || !S.ground ? 0.075 : 0.03, 0.06);
   scarf.forEach((o, k) => { o.position.set(-0.26 - k * 0.2, 0.74 + Math.sin(clock * 13 - k * 0.9) * 0.05 * (k + 1), -0.05); o.rotation.z = Math.cos(clock * 13 - k * 0.9) * 0.3; });
   bubble.visible = rim.visible = S.shield; bubble.scale.setScalar(1 + Math.sin(clock * 6) * 0.03);
-  jet.visible = !!S.flying; flame.visible = held || mem.jet; flame.scale.y = 0.8 + 0.3 * Math.sin(clock * 50);
+  jet.visible = !!S.flying; flame.visible = held || mem.jet || S.go > 0; flame.scale.y = 0.8 + 0.3 * Math.sin(clock * 50);
   renderer.render(scene, camera);
 
   g.clearRect(0, 0, W, H);
@@ -880,7 +938,7 @@ function draw(dt) {
   }
   g.globalAlpha = 1;
   if (thrift > 2) {
-    const cut = pops.length ? '' : `inset(0 0 ${Math.max(0, Math.round(H - hudBottom() - (W > 1000 ? 10 : 90)))}px 0)`; if (cv.style.clipPath !== cut) cv.style.clipPath = cut;
+    const cut = pops.length ? '' : `inset(0 0 ${Math.max(0, Math.round(H - hudBottom() - (W > 1000 ? 10 : 125)))}px 0)`; if (cv.style.clipPath !== cut) cv.style.clipPath = cut;
   }
   if (mode !== 'menu') { hud(here, hue); if (notice.t > 0 && mode === 'play') drawNotice(); }
 }
@@ -931,7 +989,7 @@ function where() {
   const q = L.grid.rows[Math.floor(S.r)], c = q.cells[Math.round(S.lx)], di = c ? c.di : q.di;
   return { di, date: L.days[di].date, year: q.year, top: 1 };
 }
-const chapter = c => c.year + (L.startYear === +L.firstDate.slice(0, 4) ? (c.date.slice(5, 7) > '06' ? 'b' : 'a') : '');
+const chapter = c => quarterOf(c.date);
 function gain(v, big) { score += v; if (!big) { pop('+' + v, 0.5, '#fff'); chime(); } }
 function dash() { S.lead = Math.min(MAX_LEAD, S.lead + 2); score += 25; pop('ダッシュ!', 0.8, '#ffd23f', true); say(t('nDash')); rush = 0.7; sfx('dash'); burst(S.x, S.y, '#fff', 8); }
 function star() { S.shield = true; score += 200; say(t('nStar')); sfx('star'); burst(S.x, S.y + 1, '#ffd23f', 24); }
@@ -951,16 +1009,16 @@ function pickups() {
     gain(10); burst(S.x, S.y + 1, c.level ? '#ffffff' : '#ffd23f', 6);
   }
 }
-let swapAt = 0, softTip = null; const seen = new Set();
+let swapAt = 0, quarter = 0, softTip = null; const seen = new Set();
 function hint(id) { if (bot || L.tips || seen.has(id) || store.get('fc:' + id)) return false; seen.add(id); store.set('fc:' + id, '1'); softTip = { id }; showTip(softTip); return true; }
 function swapView() {
-  const di = where().di, keep = { lead: Math.max(7, S.lead), shield: S.shield, hits: S.hits, hits0: S.hits, loop: S.loop, inv: 1.2 };
-  if (S.view === 'side') S = { ...newRun(S.x, 0), ...keep, view: 'grid', r: L.grid.rowOf[di] };
+  const di = S.view === 'side' ? where().di : L.grid.rows[Math.floor(S.r)].di, keep = { lead: Math.max(7, S.lead), shield: S.shield, hits: S.hits, hits0: S.hits, loop: S.loop, inv: 1.2 };
+  if (S.view === 'side') S = { ...newRun(S.x, 0), ...keep, view: 'grid', r: L.grid.rowOf[di] }, S.lane = S.lx = L.grid.rows[Math.floor(S.r)].path;
   else {
     let k = L.cols.findIndex((c, i) => i > 9 && c.di >= di && [0, 1, 2, 3].every(q => L.cols[i + q].top && L.cols[i + q].top === c.top)); if (k < 0) k = L.finish;
     S = { ...newRun(k, L.cols[k].top + 2.5), ...keep }; camY = S.y;
   }
-  mem = {}; parts = []; dust = []; steer = 0; swapAt = clock; flash = calm ? 0.2 : 0.55; rush = 0.6; held = false; sfx('swap');
+  mem = {}; parts = []; dust = []; steer = 0; swapAt = clock; flash = calm ? 0.2 : 0.55; rush = 0.6; held = false; quarter = chapter(where()); sfx('swap');
 }
 let lastRow = -1, lastBlank = -1;
 function tick() {
@@ -969,20 +1027,26 @@ function tick() {
   const grid = S.view === 'grid';
   let press = pressed, hold = held, dir = steer; pressed = false; steer = 0;
   if (bot) { const b = grid ? botGrid(L, S, mem) : botInput(L, S, mem); press = b.press; hold = mem.jet = b.hold; dir = b.dir; }
-  const hits = S.hits, had = S.shield, year = where().year, part = chapter(where()), wasGround = S.ground, x = S.x, r = S.r, lane = S.lane, rising = S.vy;
+  const hits = S.hits, had = S.shield, year = where().year, foe0 = S.foe, shots = S.shots, back = S.back, go = S.go, wasGround = S.ground, x = S.x, r = S.r, lane = S.lane, rising = S.vy;
   grid ? stepGrid(L, S, press, hold, dir) : step(L, S, press, hold);
   score += (S.x - x) * 2 + (S.r - r) * 8;
   if (S.vy > rising + 5 && S.hits === hits && !S.flying) sfx('jump');
   if (S.lane !== lane) sfx('lane');
   if (S.hits > hits) { shake = 0.5; rush = 0.35; pop('ドン!', 0.7, '#ff4f79', true); say(t(had ? 'nBlock' : 'nHit')); sfx(had ? 'block' : 'hit'); burst(S.x, S.y + 0.5, '#ff4f79', 14); }
   if (S.ground !== wasGround && !S.flying) { puff(S.ground ? 6 : 4); if (S.ground) sfx('land'); }
-  pickups();
-  const c = where(), blank = grid ? L.grid.rows[Math.floor(S.r)].blank : c.blank, spot = grid ? 'g' + Math.floor(S.r) : 's' + Math.floor(S.x);
-  if (blank && lastBlank !== spot) { lastBlank = spot; say(`${blank} ${t('nBlank')}`); if (grid) rush = 0.5; }
-  if (c.year !== year) { say(c.year, true); sfx('year'); }
-  if (chapter(c) !== part && prefView === 'mix' && !L.tips && mode === 'play' && clock - swapAt > 11 && !S.won && !S.dead) swapView();
-  if (S.view === 'grid' && S.r - (S.r0 ??= S.r) > 0.7) hint('grid');
-  if (S.view === 'side' && c.holo && S.ground) hint('holo');
+  if (!S.go && !S.foe) pickups();
+  if (S.foe && !foe0) { say(`${S.boss.len} ${t('nBlank')}`); sfx('year'); hint('boss'); }
+  if (S.shots > shots) sfx('lane');
+  if (back > 0 && !S.back) { shake = 0.4; sfx('block'); if (!calm) for (let i = 0; i < (S.foe ? 12 : 40); i++) parts.push({ x: foe.position.x, y: foe.position.y, z: foe.position.z + 1, vx: (Math.random() - 0.5) * 12, vy: Math.random() * 10, vz: Math.random() * 5, t: 0.6, color: new THREE.Color(S.foe ? '#ff4f79' : '#ffd23f') }); }
+  if (S.go && !go) { score += 100 * S.foeMax; say('+' + 100 * S.foeMax, true); sfx('dash'); for (let k = S.boss.i; k < S.boss.j; k++) filled.add(k); }
+  if (S.go) rush = 0.45;
+  if (go && !S.go) { say(`${S.boss.len} ${t('filled')}`); sfx('star'); puff(8); }
+  const c = where(), row = grid && Math.floor(S.r), blank = grid && !S.go && L.grid.rows[row].blank;
+  if (blank && lastBlank !== row) { lastBlank = row; say(`${blank} ${t('nBlank')}`); rush = 0.5; }
+  if (c.year !== year && !(go && !S.go)) { say(c.year, true); sfx('year'); }
+  const near = grid ? L.grid.rows[row].boss || L.grid.rows[row + 1]?.boss : c.arena;
+  if (chapter(c) < quarter && !near && !S.foe && !S.go && !L.tips && mode === 'play' && clock - swapAt > 4 && !S.won && !S.dead) swapView();
+  if (S.view === 'grid' && !S.foe && !S.go && S.r - (S.r0 ??= S.r) > 0.7) hint('grid');
 }
 let prev = 0, acc = 0, slow = 0, wait = 0, late = 0, thrift = 0, slowest = 0, tuned = false;
 function setLook(n) {
@@ -1017,10 +1081,10 @@ function drawSmooth(dt) {
 }
 function warmUp() { scene.traverse(o => { o.visible = true; if (o.isInstancedMesh) o.count = Math.max(1, o.count); }); renderer.render(scene, camera); }
 
-function begin(x, loop, view = prefView === 'grid' && !L.tips ? 'grid' : 'side', r = 0) { S = newRun(x, L.cols[Math.floor(x)].top, loop); if (view === 'grid') Object.assign(S, { view, r, y: 0 }); if (x === 2 && !r && !loop) { score = 0; filled = new Set(); } steer = 0; swapAt = clock; lastBlank = -1; softTip = null; taken = new Set(); parts = []; pops = []; dust = []; rush = 0; notice.t = 0; mem = {}; acc = 0; held = pressed = false; camY = S.y; }
+function begin(x, loop, view = 'side', r = 0) { S = newRun(x, L.cols[Math.floor(x)].top, loop); if (view === 'grid') Object.assign(S, { view, r, y: 0, lane: L.grid.rows[r].path, lx: L.grid.rows[r].path }); if (x === 2 && !r && !loop) { score = 0; filled = new Set(); } steer = 0; swapAt = clock; quarter = chapter(where()); lastBlank = -1; softTip = null; taken = new Set(); parts = []; pops = []; dust = []; rush = 0; notice.t = 0; mem = {}; acc = 0; held = pressed = false; camY = S.y; }
 function checkpoint() {
   const y = where().year;
-  if (S.view === 'grid') { const r = L.grid.rows.findIndex(q => q.year === y); return { x: 2, r, view: 'grid', on: r > 0 }; }
+  if (S.view === 'grid') { let r = L.grid.rows.findIndex(q => q.year === y); while (L.grid.rows[r].void) r++; return { x: 2, r, view: 'grid', on: r > 0 }; }
   for (let i = 2; i < S.x; i++) if (L.cols[i].year === y && [0, 1, 2, 3].every(k => L.cols[i + k].top && L.cols[i + k].top === L.cols[i].top)) return { x: i, r: 0, view: 'side', on: i > 12 };
   return { x: 2, r: 0, view: 'side', on: false };
 }
@@ -1034,11 +1098,11 @@ const ICON = (d => ({
   star: d('<path d="M32 6l8 17 18 2-13 13 3 19-16-9-16 9 3-19L6 25l18-2z" fill="#ffd23f"/>'),
   fly: d('<rect x="22" y="8" width="20" height="30" rx="8" fill="#ffd23f"/><path d="M24 40h16l-8 18z" fill="#ff4f79"/>'),
   cube: d('<rect x="14" y="14" width="36" height="36" rx="7" fill="#4fdc8c"/>'),
-  holo: d('<rect x="6" y="38" width="16" height="16" rx="4" fill="#7fe3ee"/><rect x="24" y="38" width="16" height="16" rx="4" fill="#b9a5f2"/><rect x="42" y="38" width="16" height="16" rx="4" fill="#7fe3ee"/><rect x="23" y="9" width="18" height="18" rx="4" fill="#ffb800"/>'),
+  boss: d('<path d="M14 22L8 6l14 10M50 22l6-16-14 10" fill="#3b2a78"/><rect x="10" y="14" width="44" height="42" rx="7" fill="#b9add9"/><circle cx="23" cy="33" r="6" fill="#fff"/><circle cx="41" cy="33" r="6" fill="#fff"/><path d="M15 23l13 6M49 23l-13 6M22 47h20"/>'),
   grid: d('<path d="M24 8h16l20 48H4z" fill="#5a4fa8"/><path d="M29 8L20 56M35 8l9 48M17 25h30M11 40h42"/><path d="M27 25h10l3 15H24z" fill="#4fdc8c"/>'),
   bug: d('<path d="M18 18l-5-12 14 8M46 18l5-12-14 8" fill="#5b2a86"/><ellipse cx="32" cy="36" rx="21" ry="23" fill="#ff4f79"/><circle cx="24" cy="33" r="6" fill="#fff"/><circle cx="40" cy="33" r="6" fill="#fff"/><path d="M16 23l12 5M48 23l-12 5"/>')
 }))(d => `<svg viewBox="0 0 64 64" fill="none" stroke="#231942" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`);
-function showTip(q) { mode = 'tip'; held = pressed = false; const [h, b, act] = t('tips')[q.id]; $('tip').innerHTML = `${ICON[q.id]}<b>${h}</b><span>${b}</span><strong>${act || t('cont')}</strong>`; $('tip').hidden = false; }
+function showTip(q) { mode = 'tip'; if (q.id === 'boss') store.set('fc:boss', '1'); held = pressed = false; const [h, b, act] = t('tips')[q.id]; $('tip').innerHTML = `${ICON[q.id]}<b>${h}</b><span>${b}</span><strong>${act || t('cont')}</strong>`; $('tip').hidden = false; }
 function passTip() { $('tip').hidden = true; sfx('tap'); if (softTip) { softTip = null; mode = 'play'; pressed = held = false; steer = 0; return; } mode = 'play'; pressed = !!L.tips[tipAt].act; held = pressed || S.flying; tipAt++; }
 function replayTip() { const k = Math.max(0, tipAt - 1), shield = S.shield, x = Math.max(2, L.tips[k].x - 2.5); begin(x, 0); S.shield = shield; tipAt = k; }
 function tutorial(after) { pending = after || null; L = buildTutorial(TODAY); name = ''; bot = false; tipAt = 0; makeGrids(); begin(2, 0); score = 0; $('menu').hidden = $('end').hidden = true; $('skip').hidden = false; mode = 'play'; document.activeElement?.blur(); }
@@ -1090,12 +1154,10 @@ $('json').oninput = () => {
   if (!Array.isArray(d) || !d.every(q => /^\d{4}-\d\d-\d\d$/.test(q?.date) && Number.isFinite(q.level) && Number.isFinite(q.count))) { $('msg').textContent = $('json').value.trim() ? t('pasteBad') : ''; return; }
   $('paste').hidden = true; $('msg').textContent = ''; start($('user').value.trim(), d.map(q => ({ date: q.date, count: q.count, level: Math.max(0, Math.min(4, q.level | 0)) })), false);
 };
-function setView(v) { prefView = ['mix', 'side', 'grid'].includes(v) ? v : 'mix'; store.set('fc:view', prefView); for (const k of ['mix', 'side', 'grid']) $('v-' + k).setAttribute('aria-pressed', k === prefView); }
 
 for (const k of ['week', 'daily', 'rare']) { const b = document.createElement('button'); b.dataset.t = k; b.onclick = () => start('demo:' + k, demo(k), false); $('demos').append(b); }
 for (const k in TEXT) $(k).onclick = () => { setLang(k); store.set('fc:lang', k); };
-setLang(lang); setView(query.get('view') || store.get('fc:view') || 'mix'); setMute(store.get('fc:mute') === '1');
-for (const k of ['mix', 'side', 'grid']) $('v-' + k).onclick = () => { setView(k); begin(2, 0); };
+setLang(lang); setMute(store.get('fc:mute') === '1');
 function openPause() { up(); if (mode === 'play') mode = 'pause'; if ($('pause').open || $('set').open) return; $('pause').returnValue = ''; $('pause').showModal(); }
 $('pause').onclose = () => {
   const go = $('pause').returnValue; document.activeElement?.blur();
@@ -1147,7 +1209,7 @@ if (!$('gpu').hidden) { tuned = true; setLook(3); }
 L = buildLevel(demo('week'), TODAY); makeGrids(); begin(2, 0); warmUp(); requestAnimationFrame(frame);
 const q = query.get('user'); if (q) { $('user').value = q; loadUser(q, true); }
 
-window.FirstCommit = { stepGrid, botGrid, savedProfile, level: loud, grabs, perf: () => ({ gpu: gpuName, thrift }), swap: () => swapView(), later: () => { swapAt = -99; }, sound: () => bus && [bus.ctx.state, stepN],
+window.FirstCommit = { stepGrid, botGrid, savedProfile, level: loud, grabs, filled: () => filled.size, perf: () => ({ gpu: gpuName, thrift }), swap: () => swapView(), later: () => { swapAt = -99; }, sound: () => bus && [bus.ctx.state, stepN],
   renderMusic: async (bars, from = 0) => { const c = new OfflineAudioContext(2, 44100 * bars * 16 * S16, 44100), b = makeBus(c); for (let i = 0; i < bars * 16; i++) playStep(b, from * 16 + i, i * S16); return c.startRendering(); }, buildLevel, buildTutorial, tip: () => L.tips?.[tipAt]?.id, newRun, step, botInput, demo, TODAY, DT, state: () => ({ mode, S, L, score }) };
 } catch (e) {
   console.error(e);
