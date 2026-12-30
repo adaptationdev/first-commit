@@ -49,3 +49,7 @@ npm test
 Contribution history comes from the public [github-contributions-api](https://github.com/grubersjoe/github-contributions-api). If it can't be reached, the menu lets you paste the history by hand.
 
 Not affiliated with GitHub.
+
+## License
+
+[MIT](LICENSE)
