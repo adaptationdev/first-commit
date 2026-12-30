@@ -118,12 +118,10 @@ const THREE = await import('three');
 const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 
-/* ---------- 1. Level generator: pure and deterministic ---------- */
 const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12;
 
 const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
 
-// input: [{date:'YYYY-MM-DD', count, level}] in any order
 function buildLevel(raw, today) {
   let days = raw.filter(d => d.date <= today).sort((a, b) => a.date < b.date ? 1 : -1);
   let last = days.length - 1;
@@ -135,7 +133,6 @@ function buildLevel(raw, today) {
   days.forEach((d, i) => { const y = d.date.slice(0, 4); if (!(y in best) || d.count > days[best[y]].count) best[y] = i; });
   const bestSet = new Set(Object.values(best).filter(i => days[i].level));
 
-  // 1. Days -> items. Quiet profiles stretch their active days and squeeze their long silences
   let items = [];
   for (let i = 0; i < n;) {
     if (days[i].level) {
@@ -147,7 +144,7 @@ function buildLevel(raw, today) {
     const len = j - i;
     if (len <= MAX_GAP || (!sparse && len <= MAX_FLIGHT)) {
       for (let k = i; k < j; k++) items.push({ i: k, span: 1, lv: 0, kind: len > MAX_GAP ? 'fly' : 'day' });
-    } else {                                      // blank zone: hologram ground and flights take turns
+    } else {
       const size = Math.max(14, Math.min(64, Math.round(14 + len / 7)));
       let kind = 'holo', until = 0;
       for (let k = 0; k < size; k++) {
@@ -158,7 +155,6 @@ function buildLevel(raw, today) {
     }
     i = j;
   }
-  // Tiny islands between two flights are absorbed and become pickups
   if (!sparse) for (let i = 0; i < items.length;) {
     if (items[i].kind === 'fly') { i++; continue; }
     let j = i; while (j < items.length && items[j].kind !== 'fly') j++;
@@ -166,7 +162,6 @@ function buildLevel(raw, today) {
     i = j;
   }
 
-  // 2. Items -> columns
   const cols = [];
   let h = 2, sincePeak = 0, streak = 0, prevDay = -1;
   const make = (q, o) => ({ di: q.i, span: q.span, date: days[q.i].date, year: +days[q.i].date.slice(0, 4), level: q.kind === 'holo' ? 0 : days[q.i].level, lv: q.lv, holo: q.kind === 'holo', blank: q.blank, cube: q.cube, top: 0, ...o });
@@ -193,7 +188,6 @@ function buildLevel(raw, today) {
         if (isGap) { gap++; part.push(make(q, { gap: true, cube: false })); }
         else { if (gap) { solid = 0; gap = 0; } solid++; part.push(make(q, { ghost: !q.lv && q.kind === 'day', mid: q.mid })); }
       }
-      // Heights: one step per week of ground, taken from its average activity
       for (let a = 0; a < part.length;) {
         if (part[a].gap) { a++; continue; }
         let b = a;
@@ -219,7 +213,6 @@ function buildLevel(raw, today) {
     }
     i = j;
   }
-  // Flights descend towards the ground that follows them
   for (let i = 0; i < cols.length; i++) if (cols[i].fly) {
     let j = i; while (j < cols.length && cols[j].fly) j++;
     const from = cols[i].floor, to = j < cols.length ? cols[j].top : h;
@@ -232,8 +225,6 @@ function buildLevel(raw, today) {
   return { cols, days, finish, firstDate: days[n - 1].date, startYear: cols[0].year, grid: buildGrid(days, bestSet) };
 }
 
-/* The contribution matrix itself as a road: 7 lanes (Sunday to Saturday), one row per week, going back in time.
-   Commits are always safe. Hazards only grow on blank days, and one clean lane always exists. */
 function buildGrid(days, bestSet) {
   const epoch = d => Math.round(Date.parse(d + 'T00:00Z') / 864e5), week = e => Math.floor((e + 4) / 7);
   const w0 = week(epoch(days[0].date)), rows = [], rowOf = [];
@@ -247,7 +238,7 @@ function buildGrid(days, bestSet) {
     q.di = q.cells.find(c => c).di; const d = days[q.di]; q.year = +d.date.slice(0, 4); q.half = d.date.slice(5, 7) > '06';
     q.green = q.cells.map((c, l) => c && c.level ? l : -1).filter(l => l >= 0); q.sum = q.cells.reduce((s, c) => s + (c ? c.level : 0), 0);
   });
-  for (let r = 0; r < count;) {                    // long silences run at warp speed
+  for (let r = 0; r < count;) {
     let j = r; while (j < count && !rows[j].green.length) j++;
     if (j - r >= 6) { rows[r].blank = (j - r) * 7; for (let k = r + 1; k < j - 1; k++) rows[k].warp = true; }
     r = Math.max(j, r + 1);
@@ -274,18 +265,15 @@ function buildGrid(days, bestSet) {
     if (q.green.length >= 5 && r % 3 === 0) q.boost = q.green.find(l => !q.cells[l].coin); else if (days.length && strong !== undefined && q.green.length < 4) q.boost = strong;
   });
   rows.forEach((q, r) => { const on = q.cells[q.path]; if (on && !on.level && (r >> 2) % 2 === 0 && ![rows[r - 1], q, rows[r + 1]].some(z => z && z.bar)) on.cube = true; });
-  // Rolling hills: busy weeks rise, quiet weeks undulate
   const hill = rows.map((q, r) => { let s = 0; for (let k = -3; k <= 3; k++) s += Math.min(16, (rows[r + k] || q).sum); return s / 7 * 0.16 + Math.sin(r * 0.23) * 0.55 + Math.sin(r * 0.09 + 1) * 0.8; });
   for (let k = 0; k < 40; k++) { rows.push({ cells: Array(7).fill(null), hz: Array(7).fill(0), green: [], sum: 0, path, di: days.length - 1, year: rows[count - 1].year, half: rows[count - 1].half, end: true }); hill.push(hill[count - 1]); }
   return { rows, rowOf, hill, finish: count };
 }
 
-/* Items never force a risk. On the ground they float at half jump height, so running or jumping both take them, and
-   cubes sit in the middle of a flat stretch. In flight they stay at mid height, halfway between two enemies. */
 const FLOAT = 1.5, REACH = 1.7, FLY_FLOAT = 2.9, FLY_REACH = 1.3;
 const grabs = (c, y) => Math.abs(y + 0.5 - c.itemY) < (c.fly ? FLY_REACH : REACH);
 function placeItems(cols) {
-  for (let i = 0; i < cols.length;) {               // centre the cubes of every flat stretch
+  for (let i = 0; i < cols.length;) {
     if (!cols[i].holo || !cols[i].top) { i++; continue; }
     let j = i; while (j < cols.length && cols[j].holo && cols[j].top === cols[i].top) j++;
     const some = cols.slice(i, j).some(c => c.cube), n = j - i >= 5 ? Math.min(3, j - i - 4) : 0, a = i + ((j - i - n) >> 1);
@@ -301,7 +289,6 @@ function placeItems(cols) {
   });
 }
 
-// Hand-made level that stops at every new idea
 function buildTutorial(today) {
   const days = demo('daily').filter(d => d.date <= today), cols = [], tips = [];
   const add = (n, o) => { for (let k = 0; k < n; k++) { const d = days[cols.length]; cols.push({ di: cols.length, date: d.date, year: +days[0].date.slice(0, 4), level: 1 + (cols.length * 7 % 4), top: 0, ...o }); } };
@@ -319,7 +306,6 @@ function buildTutorial(today) {
   return { cols, days, finish, firstDate: days[finish].date, startYear: cols[0].year, tips };
 }
 
-/* ---------- 2. Simulation: fixed step, no rendering ---------- */
 const DT = 1 / 120, G = 42, JUMP = 15, HALF = 0.28;
 const newRun = (x = 2, y = 2, loop = 0) => ({ x, y, vy: 0, ground: true, coy: 0, buf: 0, lead: START_LEAD, inv: 0, hits: 0, loop, shield: false, view: 'side', r: 0, lx: 3, lane: 3, dead: '', won: false });
 const speedAt = (L, s) => Math.min(9.5, 6 + 0.3 * (L.startYear - L.cols[Math.floor(s.x)].year) + s.loop);
@@ -343,11 +329,11 @@ function step(L, s, press, hold) {
     if (s.flying) { s.flying = false; s.y = Math.max(s.y, c.top); }
     if (s.ground) s.coy = 0.1;
     if (s.buf > 0 && s.coy > 0) { s.vy = JUMP; s.ground = false; s.buf = s.coy = 0; }
-    if (!hold && s.vy > 6) s.vy = 6;                       // short hop on release
+    if (!hold && s.vy > 6) s.vy = 6;
     s.vy -= G * DT; s.y += s.vy * DT;
     const wall = front.fly ? 0 : front.top;
     if (wall && s.y < wall - 0.3) {
-      if (s.y > wall - (c.gap ? 1.1 : 3)) { s.y = wall; s.vy = 0; hit(); }  // mercy ledge, costs lead
+      if (s.y > wall - (c.gap ? 1.1 : 3)) { s.y = wall; s.vy = 0; hit(); }
     }
     const top = Math.max(c.top, back && !back.fly && back.top <= s.y + 0.3 ? back.top : 0, front.fly || front.top > s.y + 0.3 ? 0 : front.top);
     s.ground = false;
@@ -359,7 +345,6 @@ function step(L, s, press, hold) {
   if (s.x >= L.finish + 4) s.won = true;
 }
 
-// Third person: S.r is the row (weeks travelled), S.lx the lane position
 const gridSpeed = (L, s) => { const q = L.grid.rows[Math.floor(s.r)]; return Math.min(5.4, (3 + 0.12 * (L.startYear - q.year) + 0.4 * s.loop) * (q.warp ? 1.4 : 1)); };
 function stepGrid(L, s, press, hold, dir) {
   s.v = (s.v || 3) + (gridSpeed(L, s) - (s.v || 3)) * DT * 3; s.r += s.v * DT;
@@ -374,7 +359,7 @@ function stepGrid(L, s, press, hold, dir) {
   const hole = row.hz[l] === 'hole' && f > 0.12 && f < 0.88;
   s.vy -= G * DT; s.y += s.vy * DT; s.ground = false;
   if (s.y <= 0 && s.y > -0.2 && s.vy <= 0 && !hole) { s.y = 0; s.vy = 0; s.ground = true; }
-  if (s.y < -2.5) s.dead = 'fall';                        // a hole is a fall, as in the side view
+  if (s.y < -2.5) s.dead = 'fall';
   if (row.hz[l] === 'bug' && f > 0.25 && f < 0.75 && s.y < 1 && s.y > -0.2) hit();
   if (row.bar && !lit && f > 0.32 && f < 0.68 && s.y < 0.7 && s.y > -0.2) hit();
   s.lead = Math.min(MAX_LEAD, s.lead + 0.12 * DT);
@@ -385,13 +370,11 @@ function botGrid(L, s, mem) {
   const at = k => L.grid.rows[Math.floor(s.r + k)], goal = at(0.75).path, bar = L.grid.rows[Math.floor(s.r + 0.95)];
   if (mem.hold > 0) mem.hold -= DT;
   const dir = Math.abs(s.lx - s.lane) < 0.05 ? Math.sign(goal - s.lane) : 0;
-  // It turns towards the next row while still on this one, so both lanes must be free of the barrier
   const lit = l => bar.cells[l] && bar.cells[l].level, press = bar.bar && s.ground && !(lit(Math.round(s.lx)) && lit(at(1.95).path)) && Math.floor(s.r + 0.95) + 0.32 > s.r;
   if (press) mem.hold = 0.2;
   return { press, hold: mem.hold > 0, dir };
 }
 
-/* Bot: rolls the real simulation forward and picks a safe input */
 function rollout(L, s0, holdFor, time) {
   const s = { ...s0 }, h0 = s.hits; let jumped = holdFor > 0;
   for (let t = 0; t < time && !s.won; t += DT) {
@@ -423,7 +406,6 @@ function botInput(L, s, mem) {
 }
 
 const $ = id => document.getElementById(id);
-/* ---------- Languages ---------- */
 const TEXT = {
   es: {
     intro: 'Corre tu GitHub hacia atrás, desde hoy hasta tu primer commit. No dejes que la marea te alcance.', user: 'Usuario de GitHub', run: 'Correr', how: 'Cómo jugar', watch: 'Ver al bot',
@@ -476,7 +458,7 @@ const TEXT = {
 };
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const query = new URLSearchParams(location.search);
-let lang = [query.get('lang'), store.get('fc:lang')].find(l => l in TEXT) || 'en';   // English unless the URL or the settings say otherwise
+let lang = [query.get('lang'), store.get('fc:lang')].find(l => l in TEXT) || 'en';
 const t = k => TEXT[lang][k];
 function setLang(l) {
   lang = l; document.documentElement.lang = l;
@@ -484,10 +466,9 @@ function setLang(l) {
   for (const e of document.querySelectorAll('[data-ph]')) { e.placeholder = t(e.dataset.ph); e.setAttribute('aria-label', e.placeholder); }
   for (const k in TEXT) document.getElementById(k).setAttribute('aria-pressed', k === l);
   document.getElementById('msg').textContent = ''; document.getElementById('snd').setAttribute('aria-label', t(muted ? 'soundOn' : 'soundOff')); $('gear').setAttribute('aria-label', t('settings'));
-  if (mode === 'tip') showTip(softTip || L.tips[tipAt]); else if (mode === 'end') finish();   // texts already on screen
+  if (mode === 'tip') showTip(softTip || L.tips[tipAt]); else if (mode === 'end') finish();
 }
 
-/* ---------- 3. Profiles ---------- */
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const TODAY = iso(new Date());
@@ -508,7 +489,6 @@ function demo(kind) {
   }
   return out;
 }
-// Public history bundled so the owner's profile also opens where GitHub can't be reached. date:count:level
 const SAVED = { moiseshernandez26: '2018-12-10:1:4 2020-10-24:1:2 2020-11-01:3:4 2022-01-28:4:4 2022-04-06:1:1 2022-05-09:1:1 2022-05-14:39:4 2022-05-15:20:4 2022-06-06:1:1 2022-08-31:1:1 2023-03-01:1:2 2023-03-15:1:2 2023-11-10:2:4 2025-11-08:1:4 2025-11-09:1:4 2026-06-01:2:1 2026-06-02:1:1 2026-06-08:1:1 2026-06-10:3:1 2026-06-11:14:4 2026-08-01:7:3 2026-08-02:5:2 2026-08-03:2:1 2026-08-04:7:3 2026-08-06:11:4 2026-08-07:13:4 2026-08-09:13:4 2026-08-10:11:4 2026-08-27:5:2 2026-08-28:3:1 2026-09-01:8:3 2026-09-02:8:3 2026-12-29:3:1' };
 function savedProfile(user) {
   const text = SAVED[user.toLowerCase()]; if (!text) return null;
@@ -527,8 +507,7 @@ async function fetchProfile(user) {
   return d;
 }
 
-/* ---------- Sound: everything is synthesised, no audio files ---------- */
-const loud = () => muted ? 0 : 1.6 * vol * vol;     // 100% is the level measured in the tests
+const loud = () => muted ? 0 : 1.6 * vol * vol;
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 const BPM = 104, S16 = 60 / BPM / 4;
 function makeBus(ctx) {
@@ -542,7 +521,7 @@ function makeBus(ctx) {
   const echo = ctx.createDelay(1); echo.delayTime.value = S16 * 3; const back = node(0.42, echo); echo.connect(back); echo.connect(node(0.5, duck)); echo.connect(node(0.35, hall));
   return { ctx, out, music, duck, fx, noise, hall, echo };
 }
-function voice(b, to, o) {                          // one oscillator with filter and envelope
+function voice(b, to, o) {
   const { ctx } = b, a = ctx.createOscillator(), f = ctx.createBiquadFilter(), v = ctx.createGain(), end = o.t + o.len;
   a.type = o.type || 'sawtooth'; a.frequency.setValueAtTime(o.f, o.t); if (o.to) a.frequency.exponentialRampToValueAtTime(o.to, end); a.detune.value = o.detune || 0;
   f.type = 'lowpass'; f.Q.value = o.q || 1; f.frequency.setValueAtTime(o.cut || 9000, o.t); if (o.cutTo) f.frequency.exponentialRampToValueAtTime(o.cutTo, end);
@@ -555,7 +534,6 @@ function hiss(b, to, o) {
   v.gain.setValueAtTime(0.0001, o.t); v.gain.linearRampToValueAtTime(o.v, o.t + (o.atk || 0.002)); v.gain.exponentialRampToValueAtTime(0.0001, end);
   a.connect(f).connect(v).connect(to); a.start(o.t); a.stop(end + 0.02);
 }
-// Dark synthwave loop in A minor: Am, F, Dm, Em. Layers come in every 8 bars
 const CHORDS = [[33, [57, 60, 64, 71]], [29, [57, 60, 65, 67]], [26, [57, 62, 65, 69]], [28, [55, 59, 64, 66]]];
 const BASS = [0, 0, 12, 0, 0, 12, 0, 7, 0, 0, 12, 0, 10, 0, 12, 7], ARP = [0, 1, 2, 3, 2, 1, 3, 2, 0, 2, 1, 3, 2, 3, 1, 2];
 const LEAD = { 0: 76, 6: 74, 12: 72, 16: 71, 28: 69, 32: 72, 38: 74, 44: 77, 48: 76, 60: 71 };
@@ -604,7 +582,6 @@ const chime = () => { combo = clock - comboAt < 0.9 ? combo + 1 : 0; comboAt = c
 function setVol(v) { vol = v; store.set('fc:vol', v); setMute(!v); }
 function setMute(m) { muted = m; if (!m && !vol) store.set('fc:vol', vol = 0.5); store.set('fc:mute', m ? '1' : '0'); if (bus) bus.out.gain.setTargetAtTime(loud(), bus.ctx.currentTime, 0.03); $('vol').value = m ? 0 : vol * 100; $('volN').textContent = $('vol').value + '%'; $('snd').setAttribute('aria-pressed', !m); $('snd').setAttribute('aria-label', t(m ? 'soundOn' : 'soundOff')); $('waves').setAttribute('d', m ? 'M17 9l6 6m0-6l-6 6' : 'M16 8.500a5 5 0 010 7M19 5.500a9 9 0 010 13'); }
 
-/* ---------- 4. Rendering with Three.js ---------- */
 const cv = $('cv'), g = cv.getContext('2d');
 const HUES = [152, 192, 268, 325, 28, 48, 215, 95];
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -613,7 +590,7 @@ let score = 0, taken = new Set(), parts = [], pops = [], shake = 0, camY = 2, cl
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: (devicePixelRatio || 1) < 1.5, alpha: true, powerPreference: 'high-performance' });
 const gpuName = (gl => { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); })(renderer.getContext());
-$('gpu').hidden = !/swiftshader|llvmpipe|software|basic render/i.test(gpuName);   // no graphics card in use: tell the player why it is slow
+$('gpu').hidden = !/swiftshader|llvmpipe|software|basic render/i.test(gpuName);
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
 scene.fog = new THREE.Fog(0x141a33, 30, 75);
@@ -623,9 +600,9 @@ sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.
 Object.assign(sun.shadow.camera, { left: -14, right: 22, top: 14, bottom: -14, near: 1, far: 50 });
 scene.add(sun, sun.target);
 
-const thriftAt = () => { try { return thrift; } catch { return 0; } };   // not ready during the first layout
+const thriftAt = () => { try { return thrift; } catch { return 0; } };
 let D = 24, view = 22, left = 6, ratio2d = 1;
-const board = { cv: document.createElement('canvas'), key: '' };                // the small calendar, redrawn only when it changes
+const board = { cv: document.createElement('canvas'), key: '' };
 function resize() {
   const r = Math.min(2, devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
@@ -641,7 +618,6 @@ addEventListener('resize', resize);
 const ramp = new THREE.DataTexture(new Uint8Array([95, 170, 255]), 3, 1, THREE.RedFormat); ramp.needsUpdate = true;
 const mat = (color, o = {}) => new THREE.MeshToonMaterial({ color, gradientMap: ramp, ...o });
 const glow = color => new THREE.MeshBasicMaterial({ color });
-// Ink outline: the same shape, slightly inflated and drawn inside out
 function inkMat(width, boxes) {
   const m = new THREE.MeshBasicMaterial({ color: 0x231942, side: THREE.BackSide });
   m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -652,7 +628,7 @@ const inkThin = inkMat('0.028', false);
 const mesh = (geo, m, x = 0, y = 0, z = 0, ink = true) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; if (ink && m.isMeshToonMaterial) o.add(new THREE.Mesh(geo, inkThin)); return o; };
 const round = (w, h, d, r = 0.08, n = 2) => new RoundedBoxGeometry(w, h, d, n, r);
 const M = new THREE.Matrix4(), C = new THREE.Color(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), Z = new THREE.Vector3();
-class Batch {                                     // instanced boxes rebuilt every frame
+class Batch {
   constructor(geo, max, m = mat(0xffffff), ink = '0.045') { this.o = new THREE.InstancedMesh(geo, m, max); this.o.frustumCulled = false; this.max = max; this.n = 0; scene.add(this.o);
     if (ink) { this.line = new THREE.InstancedMesh(geo, inkMat(ink, true), max); this.line.instanceMatrix = this.o.instanceMatrix; this.line.frustumCulled = false; scene.add(this.line); } }
   shape(plain) { this.full ||= this.o.geometry; this.o.geometry = this.line.geometry = plain ? (this.plain ||= new THREE.BoxGeometry(...Array(3).fill(this.full.parameters?.width ?? 1))) : this.full; }
@@ -662,9 +638,7 @@ class Batch {                                     // instanced boxes rebuilt eve
   }
   flush() { this.o.count = this.n; this.o.visible = this.n > 0; if (this.line) { this.line.count = this.n; this.line.visible = this.n > 0; } send(this.o.instanceMatrix, this.n * 16); if (this.o.instanceColor) send(this.o.instanceColor, this.n * 3); this.n = 0; }
 }
-// Upload only the part in use
 const send = (at, n) => { if (!n) return; at.clearUpdateRanges(); at.addUpdateRange(0, n); at.needsUpdate = true; };
-// Bakes a model made of many small meshes into a few instanced ones: one per lit colour, one for flat colours, one for ink
 class Swarm {
   constructor(max, model) {
     const sets = new Map(); model.updateMatrixWorld(true);
@@ -713,7 +687,6 @@ const flag = new THREE.Group();
 flag.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.4), mat(0xffffff), 0, 1.7, 0), mesh(new THREE.BoxGeometry(1.5, 0.9, 0.06), mat(0xffd23f, { emissive: 0x6b4700 }), 0.78, 2.9, 0));
 scene.add(flag);
 
-// Hero: chibi runner, built facing +x
 const hero = new THREE.Group(), head = new THREE.Group(), jet = new THREE.Group(), scarf = [], eyes = [];
 const skin = mat(0xffd9bd, { emissive: 0x3a1a10 }), hair = mat(0x35d0c5, { emissive: 0x06363a }), coat = mat(0x4b4fd9, { emissive: 0x10104a }), shoe = mat(0xffffff, { emissive: 0x333344 }), scarfM = mat(0xff4f79, { emissive: 0x5a1020 });
 const limb = (z, y, parts) => { const o = new THREE.Group(); o.position.set(0, y, z); o.add(...parts); hero.add(o); return o; };
@@ -724,7 +697,7 @@ const legA = leg(0.12), legB = leg(-0.12), armA = arm(0.27), armB = arm(-0.27);
 const torso = mesh(new THREE.CylinderGeometry(0.17, 0.26, 0.42, 18), coat, 0, 0.5, 0);
 const wrap = mesh(new THREE.TorusGeometry(0.19, 0.085, 10, 24), scarfM, 0, 0.72, 0); wrap.rotation.x = Math.PI / 2;
 hero.add(torso, wrap, head);
-head.position.y = 1.08; head.rotation.y = -0.62;                // three-quarter view, so the face reads
+head.position.y = 1.08; head.rotation.y = -0.62;
 head.add(ball(0.42, skin, 0, 0, 0));
 const cap = mesh(new THREE.SphereGeometry(0.455, 24, 16, 0, Math.PI * 2, 0, 1.55), hair, -0.03, 0.03, 0); cap.rotation.z = 0.5; head.add(cap);
 const spike = (x, y, z, rad, len, rz, rx = 0) => { const o = mesh(new THREE.ConeGeometry(rad, len, 10), hair, x, y, z); o.rotation.set(rx, 0, rz); head.add(o); };
@@ -741,7 +714,6 @@ for (let k = 0; k < 6; k++) { const o = mesh(round(0.25, 0.09, 0.22 - k * 0.015,
 const flame = mesh(new THREE.ConeGeometry(0.15, 0.6, 10), glow(0xffd23f), -0.36, 0.05, 0); flame.rotation.z = Math.PI; flame.castShadow = false;
 jet.add(mesh(round(0.24, 0.46, 0.42, 0.09), mat(0xffd23f, { emissive: 0x5a3a00 }), -0.36, 0.52, 0), flame); hero.add(jet); hero.scale.setScalar(1.18); scene.add(hero);
 
-// The tide has a face
 const face = new THREE.Group(), pupils = [];
 for (const d of [-1, 1]) {
   const e = new THREE.Group(); e.position.x = d * 0.85; const pu = oval(0x231942, 0.17, 0.26, 0.1, 0.12, -0.05, 0.22); pupils.push(pu);
@@ -754,7 +726,6 @@ const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.05, 28, 20), new THREE.
 const rim = new THREE.Mesh(new THREE.SphereGeometry(1.12, 28, 20), new THREE.MeshBasicMaterial({ color: 0xffb800, side: THREE.BackSide, transparent: true, opacity: 0.3, depthWrite: false }));
 bubble.position.y = rim.position.y = 0.72; hero.add(bubble, rim);
 
-// Moon made of squares and stars: they travel with the camera
 const far = new THREE.Group(), flat = new THREE.MeshBasicMaterial({ fog: false }), cells = [];
 for (let a = -7; a < 7; a++) for (let b = -7; b < 7; b++) if ((a + .5) ** 2 + (b + .5) ** 2 < 46) cells.push([a, b]);
 const moon = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.2, 1.2), flat, cells.length); moon.frustumCulled = false;
@@ -774,8 +745,7 @@ const tone = (hue, level, add = 0) => C.setHSL((hue - level * 7 + 360) % 360 / 3
 const box = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
 const burst = (x, y, color, n) => { if (!calm) for (let i = 0; i < n; i++) parts.push({ x: HP.x, y: HP.y + y - S.y, z: HP.z, vx: (Math.random() - 0.4) * 9, vy: Math.random() * 9, vz: (Math.random() - 0.5) * 7, t: 0.6, color: new THREE.Color(color) }); };
 
-// ----- Third person: running down the matrix. One tile is one day -----
-const T3 = 2.2, HP = new THREE.Vector3();         // HP: where the hero is in the world, in either view
+const T3 = 2.2, HP = new THREE.Vector3();
 const hillAt = r => { const h = L.grid.hill, i = Math.max(0, Math.min(h.length - 2, Math.floor(r))); return h[i] + (h[i + 1] - h[i]) * Math.max(0, Math.min(1, r - i)); };
 let skyNow = -1, foot = 0, flash = 0, lens = '';
 function setLens(v) { const k = v + W + 'x' + H; if (lens === k) return; lens = k; camera.fov = v === 'grid' ? (W < H ? 76 : 58) : 40; camera.updateProjectionMatrix(); if (v === 'grid') { scene.fog.near = 26; scene.fog.far = 62; } else { scene.fog.near = D * 1.15; scene.fog.far = D * 1.15 + 38; } }
@@ -808,11 +778,9 @@ function drawGrid(dt) {
       const x = (l - 3) * T3; bits.add(x, y + 0.62, z, T3, 0.24, 0.24, C.set(0xff4f79)); bits.add(x, y + 0.24, z, T3, 0.14, 0.18, C.set(0xffd23f));
       bits.add(x - T3 / 2, y + 0.4, z, 0.16, 0.85, 0.3, C.set(0x5b2a86));
     }
-    // Neon city on both sides, built from the same weeks
     for (const d of [-1, 1]) for (let k = 0; k < 3; k++) { const h = 2 + (q.sum ? q.sum * 0.35 : 0) + hash(r * 3 + k, d + 7) % 6 + k * 2.4; city.add(d * (11.6 + k * 3.4), y - 6 + h / 2, z, 2.5, h + 8, T3 * 0.82, tone((hue + 85 + k * 25) % 360, 2, -0.06 + k * 0.08)); }
   }
   flag.position.set(0, M.hill[M.finish - 1], -(M.finish + 2) * T3);
-  // The tide closes in from behind and along both sides
   const zf = pz + (S.lead - 4.5) * 1.5;
   for (let a = 0; a < 15; a++) for (const d of [-1, 1]) for (let k = 0; k < 6; k++) {
     const w = Math.sin(a * 0.9 + clock * 4 + k) * 0.3; C.setHSL(0.76, 0.6, k > 3 ? 0.3 : 0.23);
@@ -835,7 +803,7 @@ function draw(dt) {
   const here = where(), grid = S.view === 'grid', hue = HUES[(L.startYear - here.year) % HUES.length], ease = 1 - Math.exp(-dt * 4);
   setLens(S.view); if (!grid) camY += ((here.fly ? here.floor * 0.3 + S.y * 0.7 + 0.8 : Math.max(1, here.top || camY)) - camY) * ease;
   hueNow += ((hue - hueNow + 540) % 360 - 180) * ease * 0.5; hueNow = (hueNow + 360) % 360;
-  const by = thrift > 2 ? 15 : 3, sky = Math.round((hueNow + 110) / by) * by;      // repainting the page is expensive: only when the hue moves
+  const by = thrift > 2 ? 15 : 3, sky = Math.round((hueNow + 110) / by) * by;
   if (sky !== skyNow) document.body.style.background = `linear-gradient(#3a2f9c,hsl(${skyNow = sky} 72% 66%) 52%,#ffe3b8 88%)`;
   scene.fog.color.setHSL(((hueNow + 110) % 360) / 360, 0.6, 0.78);
 
@@ -849,18 +817,17 @@ function draw(dt) {
 
   const tideX = S.x - 0.6 - left * 0.94 * S.lead / MAX_LEAD;
   const from = Math.max(0, Math.floor(tideX) - 1), to = Math.min(L.cols.length - 1, Math.ceil(S.x + view + 12));
-  const floorY = ty - view * H / W * 0.62 - 2;       // blocks below the screen are not drawn
+  const floorY = ty - view * H / W * 0.62 - 2;
   for (let i = from; i <= to; i++) {
     const c = L.cols[i], x = i + 0.5, ch = HUES[(L.startYear - c.year) % HUES.length];
     if (c.top) {
       const lv = c.ghost ? 0 : c.level;
-      if (c.holo) for (let k = 0; k < 2; k++) {        // blank days: thin floating holograms
+      if (c.holo) for (let k = 0; k < 2; k++) {
         if (filled.has(c.di)) C.setHSL(0.12, 0.95, 0.62 - k * 0.1); else C.setHSL(0.52 + 0.1 * Math.sin(i * 0.4 + clock * 2), 0.75, 0.74 - k * 0.16 + 0.05 * Math.sin(clock * 5 - i));
         ground.add(x, c.top - 0.28 - k * 0.55, 0, 1, 0.55, 1.9, C);
       } else for (let k = 0; k < 16 && c.top - k > floorY; k++) ground.add(x, c.top - 0.47 - k, 0, 1, 1, 1.9, tone(ch, lv, -Math.min(0.24, k * 0.07)));
       if (c.boost && !taken.has(i)) for (const o of [-0.22, 0.22]) { const a = pads.put(x + o, c.top + 0.3, 0); if (a) a.rotation.set(0, 0, -Math.PI / 2); }
     }
-    // The skyline behind is made of the following weeks of the same history
     for (let r = 0; r < 7; r++) {
       const d = L.days[c.di + r * 7 + 3], dim = !d || !d.level; if (dim && hash(i, r) % 3) continue;
       const lvl = dim ? 1 + hash(i, r + 9) % 3 : d.level, hh = lvl * (1 + r * 0.22) + 16; city.add(x, camY * 0.5 - 19 + hh / 2, -6 - r * 2.2, 0.82, hh, 0.9, dim ? C.setHSL(0.7, 0.45, 0.62 + r * 0.03) : tone((ch + 60) % 360, 2, 0.06 + r * 0.03));
@@ -871,9 +838,8 @@ function draw(dt) {
   }
   flag.position.set(L.finish + 3, L.cols[L.finish].top, -0.5);
 
-  // Tide: a wave of dark blocks
   for (let a = 0; a < 5; a++) for (let b = 0; b < 17; b++) for (let k = 0; k < 6; k++) {
-    if (a && k > 1 && b < 15) continue;             // hidden inside the wave
+    if (a && k > 1 && b < 15) continue;
     const wob = Math.sin(b * 0.8 + clock * 4 + k) * 0.35 + Math.sin(k * 1.7 - clock * 3) * 0.3;
     C.setHSL(0.76, 0.6, a ? 0.2 : 0.27 + 0.07 * Math.max(0, Math.sin(b * 2.1 + k * 3.3 + clock * 5)));
     tide.add(tideX - 0.9 - a * 1.05 + wob, camY - 6 + b * 1.05, 2.4 - k * 1.05, 1, 1, 1, C);
@@ -899,7 +865,7 @@ function draw(dt) {
 
   g.clearRect(0, 0, W, H);
   if (flash > 0 && thrift < 3) { g.fillStyle = `rgba(255,255,255,${Math.min(1, flash * 1.8)})`; g.fillRect(0, 0, W, H); }
-  if (rush > 0 && !calm && thrift < 3) {                       // speed lines converging on the hero
+  if (rush > 0 && !calm && thrift < 3) {
     P.set(HP.x + (grid ? 0 : 1), HP.y + 0.6, HP.z).project(camera); const cx = (P.x + 1) / 2 * W, cy = (1 - P.y) / 2 * H, R = Math.hypot(W, H);
     g.fillStyle = `rgba(255,255,255,${Math.min(0.8, rush * 1.6)})`; const seed = Math.floor(clock * 18);
     for (let k = 0; k < 46; k++) { const a = k / 46 * 6.283 + Math.sin(k * 91.7 + seed) * 0.07, r0 = R * (0.3 + 0.14 * Math.abs(Math.sin(k * 37.1 + seed * 3))), w = 0.006 + 0.012 * Math.abs(Math.sin(k * 13 + seed)); g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a - w) * R, cy + Math.sin(a - w) * R); g.lineTo(cx + Math.cos(a + w) * R, cy + Math.sin(a + w) * R); g.fill(); }
@@ -913,7 +879,7 @@ function draw(dt) {
     g.fillStyle = p.c; g.fillText(p.s, 0, 0); g.restore();
   }
   g.globalAlpha = 1;
-  if (thrift > 2) {                               // the light look only blends the part of this layer in use
+  if (thrift > 2) {
     const cut = pops.length ? '' : `inset(0 0 ${Math.max(0, Math.round(H - hudBottom() - (W > 1000 ? 10 : 90)))}px 0)`; if (cv.style.clipPath !== cut) cv.style.clipPath = cut;
   }
   if (mode !== 'menu') { hud(here, hue); if (notice.t > 0 && mode === 'play') drawNotice(); }
@@ -921,7 +887,6 @@ function draw(dt) {
 const cellSize = () => Math.min(11, (W - 32) / 54), hudBottom = () => cellSize() * 7 + 92;
 let notice = { t: 0 };
 const say = (s, big) => { if (!big && notice.big && notice.t > 0.5) return; notice = { s: String(s), big, t: big ? 2 : 1.6, t0: big ? 2 : 1.6 }; };
-// One reserved slot for messages: beside the board on wide screens, below it on narrow ones
 function drawNotice() {
   const wide = W > 1000, x0 = wide ? cellSize() * 54 + 50 : 14, room = W - x0 - 14, age = notice.t0 - notice.t;
   let size = notice.big ? 76 : 28; const font = () => `${size}px "Dela Gothic One","M PLUS Rounded 1c",sans-serif`;
@@ -953,7 +918,6 @@ function hud(here, hue) {
   const ty = y0 + cell * 7 + 26;
   g.textAlign = 'left'; g.font = '800 20px "M PLUS Rounded 1c",sans-serif'; g.fillStyle = '#231942'; g.fillText(nice(here.date), x0, ty);
   g.textAlign = 'right'; g.fillText(Math.floor(score) + ' ' + t('pts'), x0 + cell * 54, ty);
-  // Distance to the tide
   g.textAlign = 'left'; g.font = '800 14px "M PLUS Rounded 1c",sans-serif'; g.fillText(t('tide'), x0, ty + 24);
   const bx = x0 + 52, bw = cell * 54 - 52 - (S.shield ? 30 : 0), f = Math.max(0, S.lead / MAX_LEAD);
   g.fillStyle = '#231942'; box(bx, ty + 13, bw, 13, 6); g.fillStyle = f < 0.35 ? '#ff4f79' : f < 0.6 ? '#ffb020' : '#2fbf71'; box(bx + 2, ty + 15, Math.max(9, (bw - 4) * f), 9, 4);
@@ -961,9 +925,7 @@ function hud(here, hue) {
   if (bot && W > 760) { g.textAlign = 'right'; g.font = '500 16px "M PLUS Rounded 1c",sans-serif'; g.lineJoin = 'round'; g.lineWidth = 5; g.strokeStyle = '#231942'; g.strokeText(t('bot') + ' ' + label(), W - 16, H - 20); g.fillStyle = '#fff'; g.fillText(t('bot') + ' ' + label(), W - 16, H - 20); }
 }
 
-/* ---------- 5. Game loop ---------- */
 const pickY = c => c.itemY;
-// The day under the hero, in either view
 function where() {
   if (S.view !== 'grid') return L.cols[Math.min(Math.floor(S.x), L.cols.length - 1)];
   const q = L.grid.rows[Math.floor(S.r)], c = q.cells[Math.round(S.lx)], di = c ? c.di : q.di;
@@ -991,7 +953,6 @@ function pickups() {
 }
 let swapAt = 0, softTip = null; const seen = new Set();
 function hint(id) { if (bot || L.tips || seen.has(id) || store.get('fc:' + id)) return false; seen.add(id); store.set('fc:' + id, '1'); softTip = { id }; showTip(softTip); return true; }
-// Mixed view: change camera and rules at the same date, keeping the run alive
 function swapView() {
   const di = where().di, keep = { lead: Math.max(7, S.lead), shield: S.shield, hits: S.hits, hits0: S.hits, loop: S.loop, inv: 1.2 };
   if (S.view === 'side') S = { ...newRun(S.x, 0), ...keep, view: 'grid', r: L.grid.rowOf[di] };
@@ -1024,14 +985,12 @@ function tick() {
   if (S.view === 'side' && c.holo && S.ground) hint('holo');
 }
 let prev = 0, acc = 0, slow = 0, wait = 0, late = 0, thrift = 0, slowest = 0, tuned = false;
-// Slow device: every step lowers the resolution, shadows go from the second one and rounded blocks in the third.
-// If nothing helps, the full look comes back
 function setLook(n) {
   thrift = n; sun.castShadow = n < 2; ground.shape(n > 2); tide.shape(n > 2); $('gl').style.imageRendering = n > 2 ? 'pixelated' : ''; cv.style.clipPath = ''; resize(); lens = '';
 }
 function tune(ms) {
-  if (tuned || ++wait < 4) return; slow += ms; if (ms > 20) late++; if (wait < 8 || slow < 700) return;   // the first frames after a change don't count
-  const n = wait - 3, mean = slow / n, bad = late > n / 2; slow = wait = late = 0; if (!bad) return;      // one long hitch is not a slow device
+  if (tuned || ++wait < 4) return; slow += ms; if (ms > 20) late++; if (wait < 8 || slow < 700) return;
+  const n = wait - 3, mean = slow / n, bad = late > n / 2; slow = wait = late = 0; if (!bad) return;
   if (!thrift) slowest = mean;
   if (thrift < 3) return setLook(thrift + 1);
   tuned = true; if (mean > slowest * 0.9) setLook(0);
@@ -1049,7 +1008,6 @@ function frame(t) {
   }
   musicTick(); $('snd').className = $('gear').className = mode === 'menu' ? 'top' : ''; drawSmooth(dt); requestAnimationFrame(frame);
 }
-// The simulation moves in fixed steps, so a frame can hold one, two or three of them. Drawing between the last two keeps the motion even
 let was = null;
 function drawSmooth(dt) {
   const s = S; if (!was || was.S !== s || Math.abs(s.x - was.x) > 0.5 || Math.abs(s.r - was.r) > 0.5) return draw(dt);
@@ -1057,18 +1015,15 @@ function drawSmooth(dt) {
   for (const k in now) s[k] = was[k] + (now[k] - was[k]) * f;
   draw(dt); Object.assign(s, now);
 }
-// Draw everything once at the start, so nothing has to be prepared in the middle of a run
 function warmUp() { scene.traverse(o => { o.visible = true; if (o.isInstancedMesh) o.count = Math.max(1, o.count); }); renderer.render(scene, camera); }
 
 function begin(x, loop, view = prefView === 'grid' && !L.tips ? 'grid' : 'side', r = 0) { S = newRun(x, L.cols[Math.floor(x)].top, loop); if (view === 'grid') Object.assign(S, { view, r, y: 0 }); if (x === 2 && !r && !loop) { score = 0; filled = new Set(); } steer = 0; swapAt = clock; lastBlank = -1; softTip = null; taken = new Set(); parts = []; pops = []; dust = []; rush = 0; notice.t = 0; mem = {}; acc = 0; held = pressed = false; camY = S.y; }
-// First safe column of the year where the player failed
 function checkpoint() {
   const y = where().year;
   if (S.view === 'grid') { const r = L.grid.rows.findIndex(q => q.year === y); return { x: 2, r, view: 'grid', on: r > 0 }; }
   for (let i = 2; i < S.x; i++) if (L.cols[i].year === y && [0, 1, 2, 3].every(k => L.cols[i + k].top && L.cols[i + k].top === L.cols[i].top)) return { x: i, r: 0, view: 'side', on: i > 12 };
   return { x: 2, r: 0, view: 'side', on: false };
 }
-// ----- Tutorial -----
 let tipAt = 0, pending = null;
 const ICON = (d => ({
   start: d('<path d="M14 58V8"/><path d="M14 10h36l-9 11 9 11H14z" fill="#ffd23f"/>'),
@@ -1116,7 +1071,7 @@ function start(id, raw, auto, link) {
   if (!lv) { $('msg').textContent = t('empty'); return; }
   L = lv; name = id; bot = auto; makeGrids(); begin(2, 0); score = 0;
   $('menu').hidden = $('end').hidden = true; mode = 'play'; document.activeElement?.blur();
-  if (fresh && S.view === 'side') hint('start');     // a shared link opens the profile at once, with one short tip
+  if (fresh && S.view === 'side') hint('start');
 }
 let tutSeen = false;
 async function loadUser(user, link) {
@@ -1141,7 +1096,6 @@ for (const k of ['week', 'daily', 'rare']) { const b = document.createElement('b
 for (const k in TEXT) $(k).onclick = () => { setLang(k); store.set('fc:lang', k); };
 setLang(lang); setView(query.get('view') || store.get('fc:view') || 'mix'); setMute(store.get('fc:mute') === '1');
 for (const k of ['mix', 'side', 'grid']) $('v-' + k).onclick = () => { setView(k); begin(2, 0); };
-// Pause menu: Esc, P, the settings button during a run, or leaving the window. A tip on screen stays under it
 function openPause() { up(); if (mode === 'play') mode = 'pause'; if ($('pause').open || $('set').open) return; $('pause').returnValue = ''; $('pause').showModal(); }
 $('pause').onclose = () => {
   const go = $('pause').returnValue; document.activeElement?.blur();
@@ -1152,10 +1106,10 @@ $('pause').onclose = () => {
 };
 $('pause').onclick = e => { if (e.target === $('pause')) $('pause').close(); };
 $('gear').onclick = () => { if (mode === 'menu' || mode === 'end') $('set').showModal(); else openPause(); };
-$('set').onclick = e => { if (e.target === $('set')) $('set').close(); };       // a click outside
+$('set').onclick = e => { if (e.target === $('set')) $('set').close(); };
 $('set').onclose = () => { $('gear').blur(); if (mode === 'pause' || mode === 'tip') openPause(); };
 $('vol').oninput = () => setVol($('vol').value / 100);
-$('vol').onchange = () => { if (bus?.ctx.state === 'running') SFX.star(bus, bus.ctx.currentTime + 0.05); };   // a sample at the new level
+$('vol').onchange = () => { if (bus?.ctx.state === 'running') SFX.star(bus, bus.ctx.currentTime + 0.05); };
 $('snd').onclick = () => { wake(); setMute(!muted); $('snd').blur(); };
 for (const e of ['pointerdown', 'keydown', 'pointerup']) addEventListener(e, wake, true);
 document.addEventListener('visibilitychange', () => { if (bus) document.hidden ? bus.ctx.suspend() : bus.ctx.resume(); });
@@ -1168,7 +1122,6 @@ $('home').onclick = goHome;
 
 const down = () => { if (mode === 'tip') { passTip(); return; } if (mode === 'play') { if (!held) pressed = true; held = true; } };
 const up = () => { held = false; };
-// In third person a drag changes lane and a short tap (or a drag up) jumps
 let drag = null;
 for (const el of [cv, $('gl')]) el.addEventListener('pointerdown', e => { if (mode === 'play' && S.view === 'grid') drag = { x: e.clientX, y: e.clientY, moved: false }; else down(); });
 addEventListener('pointermove', e => {
@@ -1184,13 +1137,13 @@ addEventListener('keydown', e => {
   if (side) { e.preventDefault(); if (mode === 'play') steer = side; return; }
   if (e.code === 'KeyM') setMute(!muted);
   if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) { e.preventDefault(); if (!e.repeat) down(); }
-  if (e.code === 'KeyP' || e.code === 'Escape') { e.preventDefault(); openPause(); }   // or the same Esc would close it
+  if (e.code === 'KeyP' || e.code === 'Escape') { e.preventDefault(); openPause(); }
 });
 addEventListener('keyup', e => { if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) up(); });
 addEventListener('blur', () => { up(); if (mode === 'play' && !bot) openPause(); });
 
 document.fonts?.load('40px "Dela Gothic One"', 'ドンダッシュ!');
-if (!$('gpu').hidden) { tuned = true; setLook(3); }   // no graphics card: always the light look
+if (!$('gpu').hidden) { tuned = true; setLook(3); }
 L = buildLevel(demo('week'), TODAY); makeGrids(); begin(2, 0); warmUp(); requestAnimationFrame(frame);
 const q = query.get('user'); if (q) { $('user').value = q; loadUser(q, true); }
 
@@ -1198,7 +1151,7 @@ window.FirstCommit = { stepGrid, botGrid, savedProfile, level: loud, grabs, perf
   renderMusic: async (bars, from = 0) => { const c = new OfflineAudioContext(2, 44100 * bars * 16 * S16, 44100), b = makeBus(c); for (let i = 0; i < bars * 16; i++) playStep(b, from * 16 + i, i * S16); return c.startRendering(); }, buildLevel, buildTutorial, tip: () => L.tips?.[tipAt]?.id, newRun, step, botInput, demo, TODAY, DT, state: () => ({ mode, S, L, score }) };
 } catch (e) {
   console.error(e);
-  document.getElementById('msg').textContent = 'No se pudo iniciar el 3D. / Could not start 3D. (WebGL)';
+  document.getElementById('msg').textContent = 'Could not start 3D. (WebGL)';
 }
 </script>
 </body>

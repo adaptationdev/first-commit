@@ -1,4 +1,3 @@
-// npm run shots -> screenshots in test-results/ to review the look after a visual change
 import { mkdir } from 'node:fs/promises';
 import { launch } from '../tests/helpers.mjs';
 await mkdir('test-results', { recursive: true });

@@ -17,7 +17,6 @@ test('the bot finishes every level in both views, and items never overlap bugs',
       const L = F.buildLevel(raw, F.TODAY); if (!L) return; levels++;
       if (!side(L, loop)) fails.push(name + ' side'); if (!grid(L, loop)) fails.push(name + ' grid');
       L.cols.forEach((c, i) => { if (c.fly && (c.coin || c.cube)) for (const d of [-1, 0, 1]) { const q = L.cols[i + d]; if (q?.bug !== undefined && c.itemY + 0.3 > q.floor + q.bug - 0.05 && c.itemY - 0.3 < q.floor + q.bug + 2.2) overlaps++; } });
-      // The road must be the literal matrix: weekday = lane, and commits never carry a hazard
       for (const r of L.grid.rows.slice(0, L.grid.finish)) r.cells.forEach((c, l) => { if (c && (new Date(L.days[c.di].date + 'T00:00Z').getUTCDay() !== l || c.level !== L.days[c.di].level || (c.level && r.hz[l]))) unsafe++; });
     };
     for (const k of ['daily', 'week', 'rare']) for (const loop of [0, 2]) check(k + loop, F.demo(k), loop);
@@ -40,7 +39,7 @@ test('items never force a risk', async () => {
         if (!c.coin && !c.cube) return; seen++; const at = d => cols[i + d];
         if (c.fly) { if ([-2, -1, 0, 1, 2].some(d => at(d)?.bug !== undefined)) fails.push(n + ' flight item by an enemy ' + i); return; }
         if (c.gap || !c.top) fails.push(n + ' item over a gap ' + i);
-        if (!F.grabs(c, c.top) || !F.grabs(c, c.top + 2.65)) fails.push(n + ' out of reach ' + i);          // running, or at the top of a jump
+        if (!F.grabs(c, c.top) || !F.grabs(c, c.top + 2.65)) fails.push(n + ' out of reach ' + i);
         if (c.cube && [-2, -1, 1, 2].some(d => at(d).top !== c.top)) fails.push(n + ' cube by an edge ' + i);
       });
       rows.slice(0, finish).forEach((q, r) => q.cells.forEach((c, l) => {
@@ -77,7 +76,7 @@ test('the music renders with signal and without clipping', async () => {
 
 test('English is the default; the URL and the settings change it', async () => {
   const run = p => p.innerText('#form button');
-  const page = await game.open({ width: 375, height: 700 }); assert.equal(await run(page), 'Run');   // even in a Spanish browser
+  const page = await game.open({ width: 375, height: 700 }); assert.equal(await run(page), 'Run');
   await page.click('#gear'); await page.click('#es'); assert.equal(await page.innerText('#setT'), 'Configuración'); await page.click('#set .main');
   assert.equal(await run(page), 'Correr'); await page.reload(); await page.waitForFunction(() => window.FirstCommit); assert.equal(await run(page), 'Correr'); await page.context().close();
   const url = await game.open({ locale: 'en-US', query: '?lang=es' }); assert.equal(await run(url), 'Correr'); await url.context().close();
@@ -86,7 +85,7 @@ test('English is the default; the URL and the settings change it', async () => {
 test('settings pause the game, change the volume and keep it', async () => {
   const page = await game.open({ width: 375, height: 700 }), mode = () => state(page, 'mode'), gain = () => page.evaluate(() => FirstCommit.level());
   await page.click('[data-t=week]'); await page.click('#gear'); assert.equal(await mode(), 'pause'); await page.click('#pause [value=settings]'); assert.equal(await gain(), 1.6);
-  await page.focus('#vol'); await page.keyboard.press('Home'); await page.waitForFunction(() => FirstCommit.level() === 0); assert.equal(await page.getAttribute('#snd', 'aria-pressed'), 'false');
+  await page.waitForSelector('#set', { state: 'visible' }); await page.focus('#vol'); await page.keyboard.press('Home'); await page.waitForFunction(() => FirstCommit.level() === 0); assert.equal(await page.getAttribute('#snd', 'aria-pressed'), 'false');
   for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => Math.abs(FirstCommit.level() - 0.4) < 1e-9); assert.equal(await page.innerText('#volN'), '50%'); assert.equal(await page.getAttribute('#snd', 'aria-pressed'), 'true');
   const b = await page.locator('#set').boundingBox(); assert.ok(b.x >= 0 && b.x + b.width <= 375);
@@ -99,11 +98,10 @@ test('settings pause the game, change the volume and keep it', async () => {
 test('Esc opens a menu to resume, restart or leave the run', async () => {
   const page = await game.open({ width: 375, height: 700 }), mode = m => page.waitForFunction(m => FirstCommit.state().mode === m, m), open = () => page.isVisible('#pause');
   await page.click('[data-t=week]'); await page.keyboard.press('Escape'); await mode('pause'); assert.equal(await open(), true);
-  const at = await state(page, 'S.x'); await page.waitForTimeout(300); assert.equal(await state(page, 'S.x'), at);      // nothing moves
+  const at = await state(page, 'S.x'); await page.waitForTimeout(300); assert.equal(await state(page, 'S.x'), at);
   await page.keyboard.press('Escape'); await mode('play'); assert.equal(await open(), false);
   await page.waitForFunction(() => FirstCommit.state().S.x > 5); await page.keyboard.press('Escape'); await page.click('#pause [value=restart]'); await mode('play'); assert.ok(await state(page, 'S.x') < 5);
   await page.keyboard.press('Escape'); await page.click('#pause [value=exit]'); await mode('menu'); assert.equal(await page.isVisible('#menu'), true); assert.equal(await open(), false);
-  // Leaving the tutorial does not count as having seen it
   await page.evaluate(() => localStorage.removeItem('fc:tut')); await page.click('#how'); await page.keyboard.press('Escape'); await page.click('#pause [value=exit]'); await mode('menu');
   assert.equal(await page.isVisible('#skip'), false); assert.equal(await page.isVisible('#tip'), false); assert.equal(await page.evaluate(() => localStorage.getItem('fc:tut')), null);
   await page.context().close();

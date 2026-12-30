@@ -43,6 +43,7 @@ Playable from start to finish. All 13 tests pass.
 - **Blank days are part of the game.** The owner's profile has 33 active days since December 2018. Long silences are compressed, announced ("112 blank days") and can be filled with gold cubes.
 - **The owner likes the side view as it is.** Third person was added next to it, not in its place.
 - **No clip mode.** It was built and removed on 2026-12-29: the owner will make the video for X with Remotion.
+- **No comments in the code**, at the owner's request (2026-12-29). The notes that matter are in `AGENTS.md`.
 - **MIT license**, chosen by the owner on 2026-12-29.
 - **One HTML file without a build step**, so it can be uploaded to GitHub Pages directly.
 - **Bundled history** for `moiseshernandez26` (`SAVED` in `index.html`), a snapshot from 2026-12-29. It is used only when the API can't be reached. The deployed page works with the live API, so it can be deleted when the owner agrees (the tests use it).

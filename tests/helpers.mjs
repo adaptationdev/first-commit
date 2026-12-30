@@ -5,7 +5,6 @@ import { serve } from '../scripts/serve.mjs';
 
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.180.0/';
 
-// Optional: CHROME_PATH uses an installed browser, THREE_DIR serves Three.js from disk (offline)
 export async function launch() {
   const { server, url } = await serve(0);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
@@ -17,7 +16,6 @@ export async function launch() {
     page.on('pageerror', e => errors.push(String(e)));
     await page.route('https://fonts.g*/**', r => r.abort());
     if (process.env.THREE_DIR) await page.route(CDN + '**', async r => r.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: await readFile(join(process.env.THREE_DIR, r.request().url().slice(CDN.length))) }));
-    // Tests never call the real API
     await page.route('https://github-contributions-api.jogruber.de/**', r => api === 'block' ? r.abort() : r.fulfill({ status: api === 'missing' ? 404 : 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ total: {}, contributions: data }) }));
     await page.goto(url + query);
     await page.waitForFunction(() => window.FirstCommit, null, { timeout: 30000 });

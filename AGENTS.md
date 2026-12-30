@@ -2,7 +2,7 @@
 
 First Commit is a browser runner. The level is a GitHub user's contribution history, played backwards from today to their first commit, while a dark tide chases the player. It has two views (side and third person), an anime look, English by default with Spanish in the settings, and synthesised music.
 
-The owner writes in Spanish: reply in Spanish. Code, comments, commit messages and docs are in English.
+The owner writes in Spanish: reply in Spanish. Code, commit messages and docs are in English.
 
 ## Commands
 
@@ -21,14 +21,15 @@ Optional environment variables: `PORT`, `CHROME_PATH` (use an installed browser)
 - The game is one file, `index.html`. Three.js 0.180.0 comes from jsDelivr through the import map. If the version changes, change it in `index.html` and in `tests/helpers.mjs`.
 - No audio files. Everything in the Sound section is synthesised with Web Audio.
 - Characters and art are original. No GitHub logo or Octocat. Keep the "Not affiliated with GitHub" note.
-- Every visible text exists in both `TEXT.es` and `TEXT.en`.
+- Every visible text exists in both `TEXT.es` and `TEXT.en`. The only exception is the error shown when 3D can't start, in English.
+- Code is in English and has no comments, at the owner's request. Explain decisions here or in `docs/HANDOFF.md`.
 - Playable at 375 px wide, with touch, and with `prefers-reduced-motion`.
 
 ## Map of `index.html`
 
-Search for these markers:
+The file has no comments. The sections come in this order; search for the names in the second column:
 
-| Marker | Contents |
+| Section | Contents |
 |---|---|
 | `1. Level generator` | `buildLevel` (side view), `buildGrid` (third person), `placeItems`, `buildTutorial` |
 | `2. Simulation` | `step`, `stepGrid`, and the bots `botInput`, `botGrid` |

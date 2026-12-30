@@ -1,4 +1,3 @@
-// Tiny static server with no dependencies: npm start -> http://localhost:5173
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
