@@ -76,7 +76,7 @@ test('long silences are a boss and a fast trip, never ground', async () => {
       const L = F.buildLevel(raw, F.TODAY), { cols, days } = L, rows = L.grid.rows, runs = [];
       for (let i = 0; i < days.length; i++) if (!days[i].level) { let j = i; while (!days[j].level) j++; if (j - i >= 14) runs.push(j - i); i = j; }
       const side = [...new Set(cols.map(c => c.boss).filter(Boolean))], grid = rows.map(q => q.boss).filter(Boolean), want = side.length;
-      if (want < 1 || want > 5 || grid.length !== want) fails.push(p + ' bosses ' + [want, grid.length, runs.length]);
+      if (want < 1 || grid.length !== want || side.some((b, k) => k && b.mid - side[k - 1].mid < 182)) fails.push(p + ' bosses ' + [want, grid.length, runs.length]);
       const spots = side.map(b => [cols.findIndex(c => c.boss === b), b.to]); spots.forEach(([a], k) => { if (a - (k ? spots[k - 1][1] : 10) < 60) fails.push(p + ' little map before boss ' + k + ': ' + a); });
       cols.forEach((c, i) => { if (c.crawl && ([-4, -3, -2, -1, 1, 2, 3, 4].some(d => cols[i + d].top !== c.top) || cols.slice(i - 3, i + 4).some(q => q.cube || q.coin || q.boost))) fails.push(p + ' unfair crawler ' + i); if (c.crawl) n.crawl++; });
       n.bosses += want; if (!p) n.own = want;
@@ -95,7 +95,7 @@ test('long silences are a boss and a fast trip, never ground', async () => {
     });
     return { fails: fails.slice(0, 9), ...n };
   });
-  assert.deepEqual(out.fails, []); assert.ok(out.own >= 3, `own ${out.own}`); assert.ok(out.bosses >= 10, `all ${out.bosses}`); assert.ok(out.crawl > 15, `crawlers ${out.crawl}`);
+  assert.deepEqual(out.fails, []); assert.ok(out.own >= 3, `own ${out.own}`); assert.ok(out.bosses >= 8, `all ${out.bosses}`); assert.ok(out.crawl > 15, `crawlers ${out.crawl}`);
   await page.context().close();
 });
 

@@ -115,8 +115,9 @@ const THREE = await import('three');
 const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 
-const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12, SILENCE = 14, MAX_BOSSES = 5, BOSS_FROM = 70, BOSS_EVERY = 110;
-const flightLen = len => len <= SILENCE ? len : Math.min(MAX_FLIGHT, Math.round(12 + len / 9));
+const MAX_GAP = 3, MIN_PLATFORM = 4, MAX_FLIGHT = 36, START_LEAD = 9, MAX_LEAD = 12, SILENCE = 14, HALF_YEAR = 182, BOSS_FROM = 70, BOSS_EVERY = 110, ZONES = 650;
+const flightLen = len => Math.max(10, Math.min(MAX_FLIGHT, len));
+const zoneLen = len => Math.min(84, 28 + len / 5);
 
 const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
 
@@ -137,15 +138,16 @@ function buildLevel(raw, today) {
   for (let i = 0; i < n;) {
     if (days[i].level) { at += repsOf(i++); continue; }
     let j = i; while (!days[j].level) j++;
-    const len = j - i, from = at; at += len <= MAX_GAP ? len : flightLen(len);
-    if (len >= SILENCE) runs.push({ i, j, len, from, end: at });
+    const len = j - i, from = at; at += len <= MAX_GAP ? len : len < SILENCE ? flightLen(len) : zoneLen(len);
+    if (len >= SILENCE) runs.push({ i, j, len, from, end: at, mid: i + Math.min(len >> 1, 210) });
     i = j;
   }
+  const roomy = Math.min(1, ZONES / runs.reduce((s, q) => s + zoneLen(q.len), 1));
   runs.sort((a, b) => b.len - a.len || a.i - b.i);
   const picked = [];
-  for (const q of runs) if (picked.length < MAX_BOSSES && q.from >= BOSS_FROM && picked.every(p => q.from - p.end >= BOSS_EVERY || p.from - q.end >= BOSS_EVERY)) picked.push(q);
+  for (const q of runs) if (q.from >= BOSS_FROM && picked.every(p => Math.abs(p.mid - q.mid) >= HALF_YEAR && Math.abs(p.from - q.from) >= BOSS_EVERY)) picked.push(q);
   if (!picked.length && runs.length) picked.push(runs[0]);
-  const bosses = new Map(picked.map(({ i, j, len }) => [i, { i, j, len }]));
+  const bosses = new Map(picked.map(({ i, j, len, mid }) => [i, { i, j, len, mid }]));
 
   let items = [];
   for (let i = 0; i < n;) {
@@ -156,17 +158,19 @@ function buildLevel(raw, today) {
     }
     let j = i; while (j < n && !days[j].level) j++;
     const len = j - i;
-    if (bosses.has(i)) {
+    const boss = bosses.get(i), mid = boss ? boss.mid : j;
+    if (len >= SILENCE) items.push({ i, to: mid, size: Math.max(20, Math.round(zoneLen(len) * roomy)), lv: 0, kind: 'zone' });
+    if (boss) {
       const size = Math.max(14, Math.min(50, Math.round(12 + len / 12)));
-      for (let k = 0; k < 9; k++) items.push({ i, span: 0, lv: 0, kind: 'arena' });
-      for (let k = 0; k < size; k++) { const a = i + Math.floor(k * len / size); items.push({ i: a, span: i + Math.floor((k + 1) * len / size) - a, lv: 0, kind: 'void' }); }
-    } else for (let k = i; k < j; k++) items.push({ i: k, span: 1, lv: 0, kind: len > MAX_GAP ? 'fly' : 'day', cube: sparse && len > MAX_GAP && (k - i) % 5 < 2 });
+      for (let k = 0; k < 9; k++) items.push({ i: mid, key: i, span: 0, lv: 0, kind: 'arena' });
+      for (let k = 0; k < size; k++) { const rest = j - mid, a = mid + Math.floor(k * rest / size); items.push({ i: a, span: mid + Math.floor((k + 1) * rest / size) - a, lv: 0, kind: 'void' }); }
+    } else if (len < SILENCE) for (let k = i; k < j; k++) items.push({ i: k, span: 1, lv: 0, kind: len > MAX_GAP ? 'fly' : 'day', cube: sparse && len > MAX_GAP && (k - i) % 5 < 2 });
     i = j;
   }
   if (!sparse) for (let i = 0; i < items.length;) {
     if (items[i].kind === 'fly') { i++; continue; }
     let j = i; while (j < items.length && items[j].kind !== 'fly') j++;
-    if (i > 0 && j < items.length && j - i < 6) for (let k = i; k < j; k++) items[k].kind = 'fly';
+    if (i > 0 && j < items.length && j - i < 6 && items.slice(i, j).every(q => q.kind === 'day')) for (let k = i; k < j; k++) items[k].kind = 'fly';
     i = j;
   }
 
@@ -178,8 +182,21 @@ function buildLevel(raw, today) {
   for (let i = 0; i < items.length;) {
     const kind = items[i].kind, isFly = kind === 'fly';
     let j = i; while (j < items.length && items[j].kind === kind) j++;
-    if (kind === 'arena') {
-      const boss = { ...bosses.get(items[i].i) }; streak = 0;
+    if (kind === 'zone') {
+      const { i: d0, to, size } = items[i], plan = []; streak = 0;
+      for (let k = 0, sum = 0; sum < size - 9; k++) { const r = hash(d0, k), what = ['isle', 'gap', 'isle', 'fly'][k % 4], len = what === 'isle' ? 10 + r % 3 : what === 'gap' ? 2 + r % 2 : 13 + r % 5; plan.push([what, len, r]); sum += len; }
+      if (plan.at(-1)[0] !== 'isle') plan.push(['isle', 9, 0]);
+      const total = plan.reduce((s, q) => s + q[1], 0); let n = 0;
+      plan.forEach(([what, len, r], p) => {
+        if (what === 'isle' && p) h = Math.max(1, Math.min(4, h + [1, -1, 0][r % 3]));
+        for (let k = 0; k < len; k++, n++) {
+          const a = d0 + Math.floor(n * (to - d0) / total), c = make({ i: a, span: d0 + Math.floor((n + 1) * (to - d0) / total) - a, lv: 0 }, what === 'isle' ? { isle: true, top: h } : what === 'gap' ? { gap: true } : { fly: true, floor: h, cube: k % 5 < 2 });
+          if (what === 'fly' && k >= 6 && k <= len - 4 && k % 5 === 1) c.bug = [3.4, 0, 1.7][hash(a, k) % 3];
+          cols.push(c);
+        }
+      });
+    } else if (kind === 'arena') {
+      const boss = { ...bosses.get(items[i].key) }; streak = 0;
       for (let k = i; k < j; k++) cols.push(make(items[k], { arena: true, top: h, boss: k - i >= 3 ? boss : undefined }));
       let e = j; while (e < items.length && items[e].kind === 'void') cols.push(make(items[e++], { void: true, floor: h }));
       boss.to = cols.length; j = e;
@@ -232,7 +249,7 @@ function buildLevel(raw, today) {
     for (let k = i; k < j; k++) cols[k].floor = from + (to - from) * Math.min(1, (k - i + 1) / (j - i - 1));
     i = j;
   }
-  if (stretch > 1) furnish(cols);
+  furnish(cols, stretch > 1);
   placeItems(cols);
   const finish = cols.length;
   runway(n - 1, 40);
@@ -255,13 +272,14 @@ function buildGrid(days, bestSet, bosses) {
   });
   for (let r = 0; r < count;) {
     let j = r; while (j < count && !rows[j].green.length) j++;
-    if (j - r >= 6) { rows[r].blank = (j - r) * 7; for (let k = r + 1; k < j - 1; k++) rows[k].warp = true; }
+    if (j - r >= 6) rows[r].blank = (j - r) * 7;
     r = Math.max(j, r + 1);
   }
   for (const b of bosses.values()) {
     let a = rowOf[b.i]; while (rows[a].green.length) a++;
     let to = a; while (to < count && !rows[to].green.length) to++;
-    rows[a].boss = { ...b, to }; rows[a].blank = 0;
+    if (rowOf[b.mid] > a) { rows[a].blank = b.len; a = Math.min(rowOf[b.mid], to - 1); } else rows[a].blank = 0;
+    rows[a].boss = { ...b, to };
     for (let k = a + 1; k < to; k++) rows[k].void = true;
     for (let k = Math.max(0, a - 2); k < Math.min(count, to + 3); k++) rows[k].safe = true;
   }
@@ -294,10 +312,10 @@ function buildGrid(days, bestSet, bosses) {
 
 const FLOAT = 1.5, REACH = 1.7, FLY_FLOAT = 2.9, FLY_REACH = 1.3;
 const grabs = (c, y) => Math.abs(y + 0.5 - c.itemY) < (c.fly ? FLY_REACH : REACH);
-function furnish(cols) {
+function furnish(cols, all) {
   for (let i = 10; i < cols.length;) {
-    if (!cols[i].top || cols[i].arena) { i++; continue; }
-    let j = i; while (j < cols.length && cols[j].top === cols[i].top && !cols[j].arena) j++;
+    const fits = c => c.top && !c.arena && (all || c.isle); if (!fits(cols[i])) { i++; continue; }
+    let j = i; while (j < cols.length && cols[j].top === cols[i].top && fits(cols[j])) j++;
     for (let k = i; j - k >= 7; k += 10) {
       const room = Math.min(10, j - k), mid = k + (room >> 1), clear = d => cols.slice(mid - d, mid + d + 1).every(c => !c.coin && !c.boost);
       if (room === 10 && hash(k, 7) % 5 < 3 && clear(4)) cols[mid].crawl = true;
@@ -404,7 +422,7 @@ function step(L, s, press, hold) {
   if (s.x >= L.finish + 4) s.won = true;
 }
 
-const gridSpeed = (L, s) => { const q = L.grid.rows[Math.floor(s.r)]; return Math.min(5.4, (3 + 0.12 * (L.startYear - q.year) + 0.4 * s.loop) * (q.warp ? 1.4 : 1)); };
+const gridSpeed = (L, s) => { const q = L.grid.rows[Math.floor(s.r)]; return Math.min(5.4, 3 + 0.12 * (L.startYear - q.year) + 0.4 * s.loop); };
 function stepGrid(L, s, press, hold, dir) {
   if (s.go) return travel(s);
   if (s.foe) { if (dir) s.lane = Math.max(0, Math.min(6, s.lane + dir)); s.lx += Math.max(-9 * DT, Math.min(9 * DT, s.lane - s.lx)); return fight(s, press, 0, 0); }
@@ -956,7 +974,7 @@ function draw(dt) {
     const c = L.cols[i], x = i + 0.5, ch = HUES[(L.startYear - c.year) % HUES.length];
     if (c.top) {
       const lv = c.ghost ? 0 : c.level;
-      for (let k = 0; k < 16 && c.top - k > floorY; k++) ground.add(x, c.top - 0.47 - k, 0, 1, 1, 1.9, c.arena ? C.setHSL(0.71, 0.4, (i % 2 ? 0.44 : 0.4) - Math.min(0.2, k * 0.05)) : tone(ch, lv, -Math.min(0.24, k * 0.07)));
+      for (let k = 0; k < (c.isle ? L.cols[i - 1].top !== c.top || L.cols[i + 1].top !== c.top ? 1 : 2 + hash(i, 3) % 2 : 16) && c.top - k > floorY; k++) ground.add(x, c.top - 0.47 - k, 0, 1, 1, c.isle ? 1.9 - k * 0.35 : 1.9, c.isle ? filled.has(c.di) ? C.setHSL(0.12, 0.9, 0.6 - k * 0.08) : C.setHSL(0.6, 0.45, (i % 2 ? 0.66 : 0.62) - k * 0.12) : c.arena ? C.setHSL(0.71, 0.4, (i % 2 ? 0.44 : 0.4) - Math.min(0.2, k * 0.05)) : tone(ch, lv, -Math.min(0.24, k * 0.07)));
       if (c.boost && !taken.has(i)) for (const o of [-0.22, 0.22]) { const a = pads.put(x + o, c.top + 0.3, 0); if (a) a.rotation.set(0, 0, -Math.PI / 2); }
     }
     for (let r = 0; r < 7; r++) {
